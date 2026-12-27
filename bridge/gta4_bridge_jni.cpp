@@ -140,6 +140,7 @@ jstring LastError(JNIEnv* env, jobject /*thiz*/) {
 }
 
 jint AbiVersion(JNIEnv* env, jobject /*thiz*/) {
+  (void)env;  // la versión de ABI no usa JNI; parámetro requerido por la firma
   return static_cast<jint>(gta4b_abi_version());
 }
 
