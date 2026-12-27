@@ -436,7 +436,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         saveSlots = saves,
                         selectedSaveId = slot.id,
                         currentScreen = AppScreen.CONTINUE_GAME,
-                        toastMessage = "Nueva partida creada.",
+                        toastMessage = "Ranura local creada. El motor del juego aún no está conectado.",
                     )
                 }
             }
