@@ -47,5 +47,18 @@ jobs:
       - name: Run bridge host contract tests
         run: bash bridge/tests/run_host_tests.sh
 
+      # debug.keystore is deliberately gitignored (local signing convention).
+      # CI generates an equivalent one with the exact credentials the debug
+      # signingConfig expects (android/androiddebugkey/android).
+      - name: Generate debug keystore for CI signing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Run unit tests and assemble debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
