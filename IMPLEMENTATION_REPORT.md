@@ -55,3 +55,22 @@
 - Device installation, gameplay, frame-rate targets, and release signing: **NOT TESTED**.
 
 Status vocabulary: `IMPLEMENTED AND TESTED`, `IMPLEMENTED NOT VERIFIED`, `PARTIAL`, `BLOCKED`, `NOT IMPLEMENTED`.
+
+---
+
+# Integración del motor — rama `gta4-android-arm64` (Fase C-0)
+
+**Fecha:** 28 de diciembre de 2026 · **Base:** `cleanup/liberty-launcher-core` @ `5a329cc` (cabecera del PR #1). `main` no fue modificado ni fusionado; el PR #1 permanece abierto sin fusionar y su contenido se conserva íntegro, incluido todo lo anterior de este reporte.
+
+## Añadido en esta rama
+
+- `INTEGRATION_FEASIBILITY.md` — prueba de viabilidad de la Opción B (LibertyDroid como motor nativo dentro del APK de Liberty IV), verificada contra código real con citación `ruta:línea` (restricciones R1-R13, brechas B1-B6). Veredicto: **VIABLE CON CONDICIONES**.
+- `INTEGRATION_PLAN.md` — diseño del bridge tipado y versionado (ABI v1), tabla de mapeo por opción, etapas C-0…C-6 alineadas con §11 de la especificación, matriz de evidencia, decisiones abiertas y riesgos.
+
+## Estado del checklist (spec v2.0 + anexo v3.0)
+
+Ningún ID cambia de estado en esta entrega: no se ha compilado ni ejecutado nada en hardware más allá de lo que el PR #1 documenta. Todos los IDs mantienen su estado actual. Las etapas C-5/C-6 (build real con motor, rendimiento 45/60 FPS) quedan **PENDIENTES DE VALIDACIÓN** hasta que el usuario aporte el `.so` del motor/ISO y el dispositivo de referencia (Galaxy S20 FE 5G, SM-G781U).
+
+## Próximo paso
+
+Etapa C-1: bridge nativo (`libgta4bridge.so`) + fachada Kotlin tipada + tests de contrato, compilable en CI sin material del usuario. Las decisiones abiertas del plan §6 (45 FPS, táctil, minSdk 29, materiales) condicionan detalles de C-1 y se solicitan expresamente al usuario.
