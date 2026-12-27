@@ -29,10 +29,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.engine.DeviceInfo
+import com.example.engine.FrameStats
 import com.example.data.model.TelemetrySnapshot
 import com.example.ui.components.ConsoleLegendBar
 import com.example.ui.components.FrametimeChart
@@ -61,6 +63,8 @@ fun PerformanceScreen(
     deviceInfo: DeviceInfo?,
     cacheBytesText: String,
     diagnosticJson: String?,
+    engineStats: FrameStats?,
+    engineStatusText: String?,
     onGenerateDiagnostic: () -> Unit,
     onDismissDiagnostic: () -> Unit,
     onCopyDiagnostic: () -> Unit,
@@ -131,6 +135,59 @@ fun PerformanceScreen(
                         MetricRow("Uso de GPU", telemetry.gpu.valueText, telemetry.gpu.available)
                         MetricRow("Memoria (RAM)", telemetry.ram.valueText, telemetry.ram.available)
                         MetricRow("Caché App", cacheBytesText, true)
+
+                        // Telemetría REAL del motor vía el bridge (R11): ventana de
+                        // 240 muestras del frame counter nativo, sondeada a 500 ms.
+                        // Sin sesión activa se muestra honestamente como sin datos.
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Column {
+                                Text("FPS del Juego (motor)", style = MaterialTheme.typography.labelSmall, color = LibertyTextSecondary)
+                                Text(
+                                    text = engineStats?.fps?.let { "%.0f".format(it) } ?: "—",
+                                    fontFamily = OswaldFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 40.sp,
+                                    color = when {
+                                        engineStats == null -> LibertyTextMuted
+                                        engineStats.fps >= 55f -> LibertyAmber
+                                        engineStats.fps >= 45f -> LibertyGreen
+                                        engineStats.fps > 0f -> LibertyRed
+                                        else -> LibertyTextMuted
+                                    },
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "p50 ${"%.1f".format(engineStats?.p50Ms ?: 0f)} ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LibertyTextSecondary,
+                                )
+                                Text(
+                                    "p99 ${"%.1f".format(engineStats?.p99Ms ?: 0f)} ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LibertyAmber,
+                                )
+                            }
+                        }
+                        MetricRow(
+                            "Ventana del motor",
+                            engineStats?.let { "${it.sampleCount} muestras · peor %.1f ms".format(it.worstMs) } ?: "sin motor activo",
+                            engineStats != null,
+                        )
+                        if (engineStatusText != null) {
+                            Text(
+                                text = engineStatusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LibertyTextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 

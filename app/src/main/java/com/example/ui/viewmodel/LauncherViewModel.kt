@@ -10,6 +10,7 @@ import com.example.data.engine.DeviceCapabilities
 import com.example.data.engine.DeviceInfo
 import com.example.data.engine.MotorSaveRepository
 import com.example.data.engine.RealTelemetryMonitor
+import com.example.data.engine.SwitchWriter
 import com.example.data.model.AppScreen
 import com.example.data.model.AuditEvent
 import com.example.data.model.BackupEntry
@@ -30,6 +31,7 @@ import com.example.engine.GameSessionController
 import com.example.engine.GameSessionState
 import com.example.engine.Gta4Engine
 import com.example.engine.JniEngineNative
+import com.example.engine.EngineOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -201,13 +203,44 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val draft = _uiState.value.draftConfig
         viewModelScope.launch(Dispatchers.IO) {
             configRepo.save(draft).onSuccess { saved ->
-                appendAudit("CONFIG", "Configuración guardada.")
+                // C-3c: con la sesión viva, los switches calientes se reescriben
+                // junto al save dir; el motor los re-lee cada 1 s
+                // (rexglue_glue/graphics.cpp:209-267). vk_driver NO se toca en
+                // caliente (solo se lee al inicializar la GPU, vk_driver.cpp:12-13).
+                var hotWrites = 0
+                var hotFailure: String? = null
+                val sessionActive = sessionController.state.value is GameSessionState.Active
+                if (sessionActive) {
+                    val switchesDir = File(context.filesDir, "save_gta4").parentFile
+                    val writes = EngineOptions.build(saved).switches
+                        .filter { it.hot }
+                        .map { it.key to it.value }
+                    val result = SwitchWriter(switchesDir).writeAll(writes)
+                    hotWrites = writes.size
+                    hotFailure = result.exceptionOrNull()?.message
+                    appendAudit(
+                        "MOTOR",
+                        if (result.isSuccess) {
+                            "Ajustes aplicados en caliente al motor ($hotWrites switches)."
+                        } else {
+                            "Fallo al aplicar switches en caliente: ${hotFailure ?: "sin detalle"}"
+                        },
+                        isError = result.isFailure,
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         savedConfig = saved,
                         draftConfig = saved,
                         configWarning = null,
-                        toastMessage = "Preferencias guardadas; los ajustes gráficos aún no están conectados al motor.",
+                        toastMessage = when {
+                            sessionActive && hotFailure == null ->
+                                "Guardado y aplicado en caliente al motor ($hotWrites switches)."
+                            sessionActive ->
+                                "Guardado; el refresco en caliente falló (ver Registro)."
+                            else ->
+                                "Preferencias guardadas; se aplicarán al arrancar el juego."
+                        },
                     )
                 }
             }.onFailure { err ->
@@ -247,7 +280,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         presetStore = saved,
                         draftControlSettings = saved.settings,
-                        toastMessage = "Controles guardados localmente; aún no se envían al motor.",
+                        toastMessage = "Controles guardados; el overlay en juego los usa (canal setPad real).",
                     )
                 }
             }

@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppScreen
 import com.example.data.model.EngineConfig
 import com.example.data.engine.MotorSaveRepository
+import com.example.engine.GameSessionState
 import com.example.ui.components.LibertyDialog
 import com.example.ui.game.GameHostScreen
 import com.example.ui.screens.AboutScreen
@@ -130,6 +131,7 @@ private fun LibertyLauncherApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetrySnapshot.collectAsStateWithLifecycle()
     val gameBootReady by viewModel.gameBootReady.collectAsStateWithLifecycle()
+    val sessionState by viewModel.sessionController.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.toastMessage) {
@@ -184,6 +186,10 @@ private fun LibertyLauncherApp(
                     deviceInfo = state.deviceInfo,
                     cacheBytesText = state.cacheBytesText,
                     diagnosticJson = state.diagnosticJson,
+                    // Telemetría del juego separada de la del launcher (C-3d, R11):
+                    // ventana real del frame counter nativo del bridge.
+                    engineStats = (sessionState as? GameSessionState.Active)?.latestStats,
+                    engineStatusText = (sessionState as? GameSessionState.Active)?.statusText,
                     onGenerateDiagnostic = viewModel::generateDiagnosticReport,
                     onDismissDiagnostic = viewModel::dismissDiagnosticModal,
                     onCopyDiagnostic = viewModel::copyDiagnosticToClipboard,
