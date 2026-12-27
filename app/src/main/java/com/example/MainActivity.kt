@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppScreen
 import com.example.data.model.EngineConfig
 import com.example.ui.components.LibertyDialog
+import com.example.ui.game.GameHostScreen
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.ContinueGameScreen
 import com.example.ui.screens.ControlsScreen
@@ -127,6 +128,7 @@ private fun LibertyLauncherApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetrySnapshot.collectAsStateWithLifecycle()
+    val gameBootReady by viewModel.gameBootReady.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.toastMessage) {
@@ -151,9 +153,11 @@ private fun LibertyLauncherApp(
                 AppScreen.CONTINUE_GAME -> ContinueGameScreen(
                     saves = state.saveSlots,
                     selectedSave = state.selectedSave,
-                    canBootNative = false,
+                    // Gate REAL (C-2): abierto solo con la librería del motor dlopen'd;
+                    // sin ella el botón permanece deshabilitado, como hasta ahora.
+                    canBootNative = gameBootReady,
                     onSelectSave = viewModel::selectSave,
-                    onLoadSave = viewModel::loadSelectedSave,
+                    onLoadSave = viewModel::bootSelectedSave,
                     onGoToNewGame = { viewModel.navigateTo(AppScreen.NEW_GAME) },
                     onBack = viewModel::navigateBack,
                 )
@@ -237,6 +241,14 @@ private fun LibertyLauncherApp(
 
                 AppScreen.ABOUT -> AboutScreen(
                     onBack = viewModel::navigateBack,
+                )
+
+                // Anfitrión del juego (C-2): SurfaceView + ciclo de vida + cierre
+                // ordenado. Solo es alcanzable cuando el gate de arranque está
+                // abierto; sin motor empaquetado la navegación nunca llega aquí.
+                AppScreen.GAME -> GameHostScreen(
+                    controller = viewModel.sessionController,
+                    onExit = { viewModel.navigateTo(AppScreen.MAIN_MENU) },
                 )
             }
         }

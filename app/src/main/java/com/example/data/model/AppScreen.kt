@@ -10,6 +10,7 @@ enum class AppScreen {
     TOUCH_EDITOR,
     ABOUT,
     DATA_MANAGER,
+    GAME,
 }
 
 enum class MainMenuItem(val screen: AppScreen?) {

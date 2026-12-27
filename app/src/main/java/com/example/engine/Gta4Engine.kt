@@ -16,7 +16,8 @@ import java.nio.ByteBuffer
  */
 class Gta4Engine(
     private val native: EngineNative,
-    private val apiLevel: Int = Build.VERSION.SDK_INT,
+    /** Nivel de API reportado por el dispositivo; visible para los estados honestos de la sesión. */
+    val apiLevel: Int = Build.VERSION.SDK_INT,
     private val loadLibrary: (String) -> Unit = System::loadLibrary,
 ) {
     /** Registro opcional de eventos (p. ej. el audit log existente). */

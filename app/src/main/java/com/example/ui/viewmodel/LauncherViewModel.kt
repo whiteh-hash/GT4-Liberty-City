@@ -25,10 +25,17 @@ import com.example.data.model.TouchPresetStoreState
 import com.example.data.storage.ConfigRepository
 import com.example.data.storage.SaveManagerRepository
 import com.example.data.storage.TouchPresetRepository
+import com.example.engine.GameSessionController
+import com.example.engine.GameSessionState
+import com.example.engine.Gta4Engine
+import com.example.engine.JniEngineNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -76,12 +83,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val capabilities = DeviceCapabilities(context)
     val telemetry = RealTelemetryMonitor(context)
 
+    /**
+     * Motor LibertyDroid embebido (ABI v1). La carga real ocurre en [init] vía
+     * [GameSessionController.prepare]: sin libgta4iv.so (etapa C-5) el gate de
+     * arranque queda cerrado con el motivo explícito — nunca se finge arranque.
+     */
+    private val engine = Gta4Engine(JniEngineNative())
+    val sessionController = GameSessionController(engine)
+
+    /** Gate REAL de arranque: solo cierto cuando la .so del motor fue dlopen'd. */
+    val gameBootReady: StateFlow<Boolean> = sessionController.state
+        .map { it is GameSessionState.Ready && it.bootable }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     val telemetrySnapshot: StateFlow<TelemetrySnapshot> = telemetry.snapshot
 
     init {
+        engine.auditSink = { event -> appendAudit("MOTOR", event.message, event.isError) }
+        sessionController.auditSink = { event -> appendAudit("MOTOR", event.message, event.isError) }
+        viewModelScope.launch(Dispatchers.IO) {
+            sessionController.prepare()
+        }
         loadInitialState()
     }
 
@@ -467,6 +492,56 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 appendAudit("PARTIDAS", "Verificada: ${verified.title}")
                 _uiState.update {
                     it.copy(selectedSaveId = verified.id, toastMessage = "Partida verificada: ${verified.title}")
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = err.message ?: "Error al cargar") }
+            }
+        }
+    }
+
+    /**
+     * Arranque real de campaña con la ranura verificada (C-2/C-3). Solo actúa
+     * cuando el gate [gameBootReady] está abierto (librería del motor cargada);
+     * en cualquier otro caso muestra el motivo exacto — sin arranque fingido.
+     * La validación en dispositivo queda PENDIENTE DE VALIDACIÓN (C-5).
+     */
+    fun bootSelectedSave(slot: SaveSlot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.verifyAndLoad(slot).onSuccess { verified ->
+                appendAudit("PARTIDAS", "Verificada para arranque: ${verified.title}")
+                _uiState.update { it.copy(selectedSaveId = verified.id) }
+                val before = sessionController.state.value
+                if (before is GameSessionState.Terminated ||
+                    before is GameSessionState.Failed ||
+                    before is GameSessionState.Blocked
+                ) {
+                    sessionController.prepare()
+                }
+                if (!sessionController.canBoot) {
+                    val reason = when (val s = sessionController.state.value) {
+                        is GameSessionState.Ready ->
+                            s.blockedReason ?: "El motor no está disponible en este build (etapa C-5)."
+                        is GameSessionState.Blocked -> s.reason
+                        is GameSessionState.Failed -> s.reason
+                        else -> "El motor no está disponible en este build (etapa C-5)."
+                    }
+                    _uiState.update { it.copy(toastMessage = reason) }
+                    return@launch
+                }
+                // GTA4_SAVE_DIR del launcher (padre = directorio de switches calientes)
+                // y GTA4_GAME_DIR con los materiales del juego (C-5 los puebla).
+                val saveDir = File(context.filesDir, "save_gta4").apply { mkdirs() }
+                val gameDir = File(
+                    context.getExternalFilesDir(null) ?: File(context.filesDir, "external"),
+                    "gta4",
+                )
+                sessionController.launch(gameDir, saveDir, _uiState.value.savedConfig)
+                when (val after = sessionController.state.value) {
+                    is GameSessionState.Active ->
+                        _uiState.update { it.copy(currentScreen = AppScreen.GAME) }
+                    is GameSessionState.Failed ->
+                        _uiState.update { it.copy(toastMessage = after.reason) }
+                    else -> Unit
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(toastMessage = err.message ?: "Error al cargar") }
