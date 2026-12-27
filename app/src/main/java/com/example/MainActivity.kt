@@ -151,7 +151,7 @@ private fun LibertyLauncherApp(
                 AppScreen.CONTINUE_GAME -> ContinueGameScreen(
                     saves = state.saveSlots,
                     selectedSave = state.selectedSave,
-                    canBootNative = true,
+                    canBootNative = false,
                     onSelectSave = viewModel::selectSave,
                     onLoadSave = viewModel::loadSelectedSave,
                     onGoToNewGame = { viewModel.navigateTo(AppScreen.NEW_GAME) },
