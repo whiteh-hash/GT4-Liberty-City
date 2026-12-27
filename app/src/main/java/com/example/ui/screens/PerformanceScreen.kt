@@ -107,7 +107,7 @@ fun PerformanceScreen(
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             Column {
-                                Text("FPS Actual", style = MaterialTheme.typography.labelSmall, color = LibertyTextSecondary)
+                                Text("FPS del Launcher", style = MaterialTheme.typography.labelSmall, color = LibertyTextSecondary)
                                 Text(
                                     text = telemetry.fpsText,
                                     fontFamily = OswaldFamily,
@@ -127,7 +127,7 @@ fun PerformanceScreen(
                             }
                         }
 
-                        MetricRow("Uso de CPU", telemetry.cpu.valueText, telemetry.cpu.available)
+                        MetricRow("CPU del Launcher", telemetry.cpu.valueText, telemetry.cpu.available)
                         MetricRow("Uso de GPU", telemetry.gpu.valueText, telemetry.gpu.available)
                         MetricRow("Memoria (RAM)", telemetry.ram.valueText, telemetry.ram.available)
                         MetricRow("Caché App", cacheBytesText, true)

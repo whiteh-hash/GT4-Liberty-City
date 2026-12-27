@@ -35,7 +35,7 @@ class PersistenceRepositoriesTest {
         val repo = ConfigRepository(tempDir.root)
         val first = EngineConfig(
             borderlessFullscreen = false,
-            fpsLimit = FpsLimitOption.FPS_45,
+            fpsLimit = FpsLimitOption.FPS_40,
             shadows = QualityLevel.MEDIUM,
             vulkanBackend = VulkanBackendOption.STOCK_ADRENO,
         )
@@ -54,7 +54,15 @@ class PersistenceRepositoriesTest {
         File(tempDir.root, "engine_config.json").writeText("{corrupt json")
         val recovered = repo.load()
         assertNotNull(recovered.warning)
-        assertEquals(FpsLimitOption.FPS_45, recovered.config.fpsLimit)
+        assertEquals(FpsLimitOption.FPS_40, recovered.config.fpsLimit)
+    }
+
+    @Test
+    fun legacy45FpsConfigFallsBackToNativeLimit() {
+        // Un 45 guardado por builds anteriores no es nativo del motor
+        // (gta4_frame_limiter.h:10-13); fromValue lo mapea a 60.
+        assertEquals(FpsLimitOption.FPS_60, FpsLimitOption.fromValue(45))
+        assertEquals(FpsLimitOption.FPS_120, FpsLimitOption.fromValue(120))
     }
 
     @Test

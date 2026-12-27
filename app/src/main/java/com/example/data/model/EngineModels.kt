@@ -12,11 +12,20 @@ enum class QualityLevel(val label: String, val key: String) {
     }
 }
 
+/**
+ * Límites de frame del selector: exactamente los nativos del motor
+ * (rexglue_glue/eflc/gta4_frame_limiter.h:10-13: 0/30/40/60/120). 45 NO es
+ * nativo: el limitador del motor convertiría ese valor en 0 = sin límite, así
+ * que la UI no lo ofrece hasta que se autorice y verifique el parche
+ * (decisión del usuario, fase C-1). Un 45 guardado por builds anteriores cae a
+ * 60 por fromValue.
+ */
 enum class FpsLimitOption(val label: String, val value: Int) {
-    AUTO("Auto", 0),
+    AUTO("Sin límite", 0),
     FPS_30("30 FPS", 30),
-    FPS_45("45 FPS", 45),
-    FPS_60("60 FPS", 60);
+    FPS_40("40 FPS", 40),
+    FPS_60("60 FPS", 60),
+    FPS_120("120 FPS", 120);
 
     companion object {
         fun fromValue(value: Int): FpsLimitOption =

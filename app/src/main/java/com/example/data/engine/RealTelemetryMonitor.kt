@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 /**
  * Real device telemetry monitor. Every numeric figure comes exclusively from
  * real Android APIs:
- * - FPS / p50 / p95 / p99 frametimes: Choreographer.FrameCallback timestamps
+ * - Launcher UI FPS / p50 / p95 / p99 frame intervals: Choreographer.FrameCallback timestamps
  * - Process CPU %: delta of Process.getElapsedCpuTime() / wall elapsed * CPU cores
  * - System RAM: ActivityManager.MemoryInfo
  * - App native heap: Debug.getNativeHeapAllocatedSize()
@@ -173,7 +173,7 @@ class RealTelemetryMonitor(private val context: Context) {
             valueText = "%.1f°C".format(celsius),
             available = true,
             source = "Sensor de batería",
-            note = "Temperatura de batería (no die SoC)",
+            note = "Temperatura de batería (no temperatura del SoC)",
         )
     }
 

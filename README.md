@@ -47,6 +47,15 @@ These are design references, not proof of a running game build or real performan
 
 Only features verified against the actual engine and a real device should be marked complete. A successful compile, mock, stub, or contract test is not proof of working gameplay.
 
+## Engineering documentation
+
+The native integration work is documented in the repository and kept up to date per delivery:
+
+- [`INTEGRATION_FEASIBILITY.md`](INTEGRATION_FEASIBILITY.md) — feasibility study for embedding the LibertyDroid engine inside the Liberty IV APK (verdict: viable with conditions, verified against real code).
+- [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md) — typed, versioned bridge design (ABI v1), per-option mapping table and stage gates C-0…C-6.
+- [`IMPLEMENTATION_REPORT.md`](IMPLEMENTATION_REPORT.md) — honest per-delivery status, evidence and remaining blockers.
+- `.github/workflows/android-ci.yml` — CI that runs the bridge host contract tests (78 checks), the JVM unit suite and assembles the arm64-v8a debug APK on every push.
+
 ## Technical direction
 
 - **Target platform:** Android on ARM64.

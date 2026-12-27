@@ -94,7 +94,7 @@ fun NewGameScreen(
                                 .testTag("new_game_create_button"),
                         ) {
                             Text(
-                                text = "Iniciar Nueva Partida",
+                                text = "Crear Ranura Inicial",
                                 fontFamily = BarlowCondensedFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 18.sp,
@@ -116,7 +116,7 @@ fun NewGameScreen(
 
             ConsoleLegendBar(
                 actions = listOf(
-                    LegendAction(LegendKey.CROSS, "Iniciar", testTag = "new_game_legend_start", onClick = onStartCampaign),
+                    LegendAction(LegendKey.CROSS, "Crear Ranura", testTag = "new_game_legend_start", onClick = onStartCampaign),
                     LegendAction(LegendKey.CIRCLE, stringResource(R.string.legend_back), testTag = "new_game_back_button", onClick = onBack),
                 ),
             )

@@ -11,7 +11,7 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Manages REAL save slot files on private storage (filesDir/saves & filesDir/backups).
+ * Manages launcher save-slot metadata files on private storage (filesDir/saves & filesDir/backups).
  * Never fabricates demo saves on first launch: an empty directory stays honestly empty
  * until the user creates an initial campaign snapshot or imports a real JSON save.
  */

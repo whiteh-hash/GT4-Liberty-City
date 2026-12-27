@@ -1,0 +1,64 @@
+name: Android launcher validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - cleanup/liberty-launcher-core
+      - gta4-android-arm64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      # The engine bridge (bridge/CMakeLists.txt) builds as part of assembleDebug.
+      # NDK 27.2 matches the engine's own toolchain (INTEGRATION_FEASIBILITY.md R9).
+      - name: Install NDK and CMake for the engine bridge
+        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
+
+      # Bridge ABI v1 contract in host: the REAL bridge code (dlopen/dlsym,
+      # validation, switch files, stats window) against a TEST library — NOT the
+      # real engine (on-device validation stays PENDIENTE DE VALIDACIÓN).
+      - name: Run bridge host contract tests
+        run: bash bridge/tests/run_host_tests.sh
+
+      # debug.keystore is deliberately gitignored (local signing convention).
+      # CI generates an equivalent one with the exact credentials the debug
+      # signingConfig expects (android/androiddebugkey/android).
+      - name: Generate debug keystore for CI signing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run unit tests and assemble debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace

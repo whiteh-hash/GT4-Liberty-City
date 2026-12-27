@@ -226,7 +226,7 @@ fun ContinueGameScreen(
                     LegendAction(
                         key = LegendKey.CROSS,
                         label = stringResource(R.string.legend_select),
-                        enabled = selectedSave != null,
+                        enabled = canBootNative && selectedSave != null,
                         testTag = "continue_load_button",
                         onClick = { selectedSave?.let(onLoadSave) },
                     ),

@@ -179,7 +179,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         savedConfig = saved,
                         draftConfig = saved,
                         configWarning = null,
-                        toastMessage = "Configuración aplicada.",
+                        toastMessage = "Preferencias guardadas; los ajustes gráficos aún no están conectados al motor.",
                     )
                 }
             }.onFailure { err ->
@@ -219,7 +219,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         presetStore = saved,
                         draftControlSettings = saved.settings,
-                        toastMessage = "Controles guardados.",
+                        toastMessage = "Controles guardados localmente; aún no se envían al motor.",
                     )
                 }
             }
@@ -436,7 +436,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         saveSlots = saves,
                         selectedSaveId = slot.id,
                         currentScreen = AppScreen.CONTINUE_GAME,
-                        toastMessage = "Nueva partida creada.",
+                        toastMessage = "Ranura local creada. El motor del juego aún no está conectado.",
                     )
                 }
             }
@@ -456,7 +456,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             ).onSuccess { slot ->
                 appendAudit("PARTIDAS", "Guardado: ${slot.fileName}")
                 refreshSavesAndBackups()
-                _uiState.update { it.copy(toastMessage = "Partida guardada.") }
+                _uiState.update { it.copy(toastMessage = "Ranura local guardada; no es un guardado del juego.") }
             }
         }
     }
