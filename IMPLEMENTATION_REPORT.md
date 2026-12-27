@@ -10,7 +10,7 @@
 - Deleted generic generated example tests; retained the real repository persistence test suite.
 - Removed unused BuildConfig generation and the obsolete instrumentation-runner configuration.
 - Preserved the existing signing configuration and ignored local keystore conventions. No signing key or release identity was fabricated or replaced.
-- Preserved the technical PDF and all application images, fonts, icons, themes, and screen components.
+- Preserved the technical PDF byte-for-byte and moved it from the AI Studio assets folder to `docs/Especificacion_Tecnica_GTA_IV_Android_Adreno_Samsung_v3_73963768.pdf`. All application images, fonts, icons, themes, and screen components remain untouched.
 
 ## Runtime truthfulness corrections
 
