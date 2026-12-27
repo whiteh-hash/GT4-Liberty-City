@@ -1,0 +1,119 @@
+# Build ARM64 local del motor — de `ppc_iv/` a `libgta4iv.so` y al APK
+
+**Rama:** `gta4-android-arm64` · **28-dic-2026.** Esta etapa produce las piezas ejecutables:
+`libgta4iv.so` (motor real LibertyDroid + código recompilado del juego), `libgta4bridge.so`
+(puente ABI v1, ya implementado), el APK del launcher con ambas integradas, y los comandos
+de importación del juego al teléfono. **El TU8 sigue sin estar en poder del usuario y NO se
+simula**: sin él, el staging del instalador del motor no completa en el dispositivo (§TU8).
+
+## 1. Cadena real ejecutada (C-6/C-7 en Linux)
+
+| Paso | Qué se ejecutó | Resultado |
+|---|---|---|
+| Deps | clones shallow con commits clavados de `tools/fetch-deps.sh` (xenia-canary `e6cd2e4` + patch, XenonRecomp `ddd128b` + patch, o1heap, unordered_dense, libadrenotools + `lib/linkernsbypass`, 11 deps de rexglue) | completos |
+| `LibertyRecompLib` | copiado del upstream `vaduur/LibertyRecompAndroid` a `third_party/rexglue/` | trae `aes_key.bin` (32 bytes, SHA-256 `41c72ce6…7ec`) — **clave AES RPF integrada en el build, acción del usuario: ninguna** |
+| Shaders xenia | `tools/build-xenia-shaders.py` con las shader-tools del NDK (glslc/spirv-opt/spirv-dis linux-x86_64) | 125 shaders compilados |
+| Cache overrides | `tools/gta4_shader_override_compiler.py` con **DXC oficial v1.10.2611 Linux** (el `dxc-linux` de renderbag segfaulta con `-spirv`) + glslangValidator 16.7.0 + spirv-val del NDK | `rexglue_glue/shader_override_cache.cpp` (98 MB) |
+| Configure | CMake Ninja, toolchain NDK 27.2.12479018, `-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DGTA4_SNAPDRAGON=OFF -DGTA4_IV=ON` | exit 0; `gen_iv_sources.py` generó `iv_src/` (241 archivos, 24 funciones sin equivalente → stubs de log) |
+| Build | `cmake --build build/arm64-iv --target gta4app` (741 pasos) | ver §3 |
+| Artefacto | `llvm-strip --strip-debug build/arm64-iv/libgta4.so` → **`libgta4iv.so`** | ver §3 |
+
+Stubs: el upstream no publica `analysis/runtime-imports.txt` (input de `gen_stubs.py`), pero
+`runtime/kernel/stubs_generated.cpp` ya viene commiteado por el autor — se usa tal cual; el
+link del `gta4app` verifica que ninguna referencia `__imp__` quede sin definir.
+
+## 2. APK del launcher (C-8)
+
+- Proyecto: este repo (`app/` + `bridge/`), Gradle 9.3.1 + AGP 9.1.1 + Kotlin 2.4.21,
+  JDK 21, NDK 27.2 (el bridge se compila con `externalNativeBuild`).
+- `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk` (firma debug
+  local, `debug.keystore` gitignored, credenciales android/androiddebugkey).
+- Bibliotecas empaquetadas en `lib/arm64-v8a/`: `libgta4bridge.so` (Gradle), `libgta4iv.so`,
+  `libhook_impl.so`, `libmain_hook.so`, `libfile_redirect_hook.so`, `libgsl_alloc_hook.so`
+  (adrenotools, construidas por el árbol del motor) y `libvulkan_turnip.so`
+  (**Turnip v24.1.0-R18 variante a6xx** — la última build a6xx publicada por
+  AdrenoToolsDrivers; Mesa retiró a6xx de sus builds nuevas y la v26.0.0-R8 del upstream es
+  solo a7xx). El Adreno 650 del S20 FE es a6xx. Por defecto el motor usa el driver del
+  teléfono; Turnip se activa escribiendo `turnip` en el switch `files/vk_driver`.
+- `libgta4iv.so` y `jniLibs/` **nunca se commitean**: son material derivado del juego.
+
+## 3. Puerta de certificación de `libgta4iv.so` (§7 del pipeline, evidencia aquí)
+
+1. ELF: `file libgta4iv.so` → «ELF 64-bit LSB shared object, ARM aarch64».
+2. Símbolos: `nm -D libgta4iv.so | grep Java_com_gta4port_MainActivity_native` → los 7
+   símbolos que el bridge exige (máscara 0x7F: start/status/frame_counter/set_surface/
+   set_pad/set_focus/set_background).
+3. APK: `unzip -l app-debug.apk` → las 7 .so en `lib/arm64-v8a/`.
+4. Handshake en dispositivo (`symbols_found_mask == 0x7F`, `game_lib_loaded == 1`): **pendiente** — requiere el S20 FE.
+5. Arranque real del juego: **pendiente** — requiere TU8 (§TU8) + staging completo.
+
+## 4. TU8: dependencia concreta, no simulada
+
+**Estado: NO DISPONIBLE.** El instalador del motor lo exige para completar el staging
+(`gta4_installer.cpp:958`): XEX base 1.00 **+ TU v8** (`default.xexp` crudo hermano del base,
+o paquete STFS que lo contenga, Title ID `545407F2`). Sin él: el launcher instala/arranca el
+motor, el staging aborta con el mensaje del propio motor («The supported retail 1.00 source
+requires the GTA IV v8 title update») y **el juego no arranca**. Nada se finge: el APK y el
+`.so` son reales; la puerta de ejecución queda cerrada hasta tener el TU8.
+
+- Paquete oficial USA de referencia (upstream LibertyRecomp, README):
+  `TU_1A581VI_000000K000000.0000000000205`, 3.715.072 bytes,
+  MD5 `f041b5f6721d7ee578560bac21668826`, SHA-1 `88d1c438814298b6da987b3ad5edc7e48a769ac9`.
+- Vías (§5d del pipeline): consola propia con disco y Xbox Live (RGH permite copiar el
+  paquete de la caché; retail no da acceso a archivos), endpoint CDN de Xbox Live (sin
+  confirmar que siga activo), espejos comunitarios (la autenticidad NO se confía al espejo).
+- **Verificación obligatoria antes de usarlo** (cualquier fuente):
+  `python3 scripts/engine/verify_game_files.py --game-dir <carpeta-con-xexp>` — extrae y
+  aplica `ValidatePatch` réplica: SHA-256 del XEXP `480aee5e…48fd3`, target `0.0.8.5`,
+  source `0.0.0.5`, digest de firma del base. El motor repite la validación en el staging.
+
+## 5. Importación al teléfono (estructura preservada)
+
+Destino exacto (`LauncherViewModel.kt:92-94`):
+`/storage/emulated/0/Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/`
+
+La carpeta del usuario (`Download/Grand Theft Auto IV/`) se copia ENTERA, con sus nombres
+exactos: `default.xex`, `common.rpf`, `xbox360.rpf`, `audio.rpf` y los directorios `common/`,
+`xbox360/` (y `$SystemUpdate`, que el motor ignora al haber un único `default.xex` en la
+raíz). El verificador v3 (`scripts/engine/verify_game_files.py`) es la misma comprobación
+que hace el motor; ejecútalo en el PC contra la carpeta ANTES de empujar, y en el teléfono
+el launcher muestra el conteo de elementos y la presencia del XEX.
+
+```bash
+# 1) Verificar la carpeta en el PC (XEX retail + sanity RPF2 + tu8 crudo/paquete):
+python3 scripts/engine/verify_game_files.py --game-dir "/ruta/Grand Theft Auto IV"
+
+# 2) Instalar el APK:
+adb install -r app-debug.apk
+
+# 3) Importar el juego (estructura preservada; crea el árbol completo):
+adb shell mkdir -p /storage/emulated/0/Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4
+adb push "/ruta/Grand Theft Auto IV/." \
+  /storage/emulated/0/Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/
+
+# 4) Verificar en el teléfono:
+adb shell ls -la /storage/emulated/0/Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/
+adb shell md5sum /storage/emulated/0/Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/default.xex
+```
+
+El `.` final en `adb push` copia el CONTENIDO de la carpeta (la raíz del juego queda en
+`gta4/`), preservando los directorios `common/` y `xbox360/` tal como exige
+`MountSource`/`CopyTree` del motor. Si One UI bloquea `adb push` dentro de `Android/data`,
+alternativa en dos pasos con el APK debuggable: `adb push` a `/sdcard/Download/` y mover con
+`adb shell run-as com.aistudio.libertyiv.qvxrmk cp …` (el APK debug lo permite).
+
+## 6. Estados finales (verdad por componente)
+
+| Componente | Estado | Evidencia |
+|---|---|---|
+| `default.xex` del usuario | Disponible y comprobado | §5b del pipeline: `supported`, digest XXH3 completo |
+| Carpeta extraída del disco | Disponible (en el teléfono) | 6 elementos registrados 28-dic |
+| Clave AES RPF | Disponible y comprobado (integrada) | `aes_key.bin` 32 bytes upstream, pasa `-DGTA4_RPF_AES_KEY_SOURCE` vía CMake del motor |
+| Codegen `ppc_iv/` | Disponible y comprobado | C-5: 222 archivos/170 MB/0 avisos, hand edits 3/3 |
+| `libgta4iv.so` | **Puede generarse — generado y verificado** (ELF ARM64 + 7 símbolos JNIEXPORT) | §3 de este documento |
+| `libgta4bridge.so` | Disponible y comprobado | en el APK; 82/82 tests de contrato host |
+| APK launcher | Disponible y comprobado | `assembleDebug` firmado, libs empaquetadas |
+| Importación | Puede comprobarse automáticamente | verificador v3 + comandos §5 |
+| TU8 `default.xexp` | **No disponible en mis archivos — requiere una acción mía** | §TU8: vías + cadena de verificación |
+| Staging en dispositivo | Requiere una acción mía (TU8 + S20 FE) | `gta4_installer.cpp:958` |
+| Arranque real 60 FPS | Pendiente de validación (hardware) | ENG-01..05 |
