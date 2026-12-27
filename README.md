@@ -22,6 +22,16 @@ The project combines an Android launcher with the native game-porting work requi
 
 This repository is a work in progress. Documentation, interface work, and integration milestones must not be mistaken for a completed or device-validated port.
 
+## Visual reference assets
+
+The original project UI references are preserved in the repository's technical specification. Open the PDF and inspect **page 2** for both visual references: the main launcher screen (Reference A) and the interior menu screens (Reference B).
+
+<p align="center">
+  <a href="docs/Especificacion_Tecnica_GTA_IV_Android_Adreno_Samsung_v3_73963768.pdf"><strong>Open the Liberty IV technical specification (PDF)</strong></a>
+</p>
+
+These are design references, not proof of a running game build or real performance measurements. The PDF is stored in this repository; no third-party image host is required.
+
 ## Project status
 
 | Area | Current status |
