@@ -116,7 +116,7 @@ fun GamepadOverlay(
                                 for (change in event.changes) {
                                     val pointer = change.id
                                     when {
-                                        change.isPressed && !assigned.containsKey(pointer) -> {
+                                        change.pressed && !assigned.containsKey(pointer) -> {
                                             val hit = hitTest(change.position)
                                             if (hit != null) {
                                                 assigned[pointer] = hit
@@ -127,7 +127,7 @@ fun GamepadOverlay(
                                                 afterInteraction()
                                             }
                                         }
-                                        !change.isPressed && assigned.containsKey(pointer) -> {
+                                        !change.pressed && assigned.containsKey(pointer) -> {
                                             val control = assigned.remove(pointer)
                                             stickOrigins.remove(pointer)
                                             if (control != null) {
@@ -139,7 +139,7 @@ fun GamepadOverlay(
                                                 afterInteraction()
                                             }
                                         }
-                                        change.isPressed && assigned.containsKey(pointer) -> {
+                                        change.pressed && assigned.containsKey(pointer) -> {
                                             val origin = stickOrigins[pointer]
                                             if (origin != null) {
                                                 val control = assigned.getValue(pointer)
@@ -152,7 +152,7 @@ fun GamepadOverlay(
                                         }
                                     }
                                 }
-                                if (event.changes.all { !it.isPressed }) break
+                                if (event.changes.all { !it.pressed }) break
                             }
                         } finally {
                             // Gesto cancelado (multiventana, rotación): nada queda pulsado.

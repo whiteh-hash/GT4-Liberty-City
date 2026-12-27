@@ -29,9 +29,11 @@ android {
 
   // Bridge ABI v1 (bridge/CMakeLists.txt): compiles without the engine .so, which
   // is resolved at runtime with dlopen, so CI can build and test without the ISO.
+  // NOTE: file() resolves relative to the module dir (app/), so ../bridge was
+  // leaking outside the repository root (CXX1400 in CI); $rootDir is unambiguous.
   externalNativeBuild {
     cmake {
-      path = file("../../bridge/CMakeLists.txt")
+      path = file("$rootDir/bridge/CMakeLists.txt")
     }
   }
 
