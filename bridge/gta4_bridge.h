@@ -137,10 +137,14 @@ void gta4b_set_surface(void* surface);
 void gta4b_set_focus(uint8_t focus);
 void gta4b_set_background(uint8_t background);
 
-// Shutdown sequence. In ABI v1 this performs the real, available part of the C-4
-// design: background freeze, surface detach, state reset, last_error note. The
-// full guest-thread teardown (clean save flush + exit) is stage C-4 and returns
-// GTA4B_ERR_ENGINE with a recorded reason until then. reason values 1..15.
+// Shutdown sequence (C-4, B4): background freeze + surface detach, then a
+// bounded quiescence verification (first probe resets the engine's
+// since-last-call window; the following GTA4B_QUIESCENCE_PROBES probes must
+// report zero frames). The guest threads persist because XamLoaderTerminateTitle
+// is a stub in the engine (imports.cpp:466) and patching the engine is out of
+// scope, so both verified-freeze and frame-anomaly outcomes return
+// GTA4B_ERR_ENGINE with the evidence in last_error — success is never faked.
+// reason values 1..15.
 int gta4b_shutdown(uint32_t reason);
 
 // Copies the engine's nativeStatus() text (os::status::Describe()) into buf.

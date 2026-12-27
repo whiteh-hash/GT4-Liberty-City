@@ -172,10 +172,13 @@ class Gta4Engine(
     }
 
     /**
-     * Cierre. ABI v1 ejecuta la parte real disponible (congelar + desacoplar
-     * superficie) y devuelve [Gta4EngineError.ENGINE] porque la secuencia completa
-     * (salida limpia del hilo guest sin corromper saves) es la etapa C-4: nunca
-     * finge éxito.
+     * Cierre (C-4/B4): el bridge congela (background=1), desacopla la superficie
+     * y verifica la quiescencia con sondeos acotados del frame counter nativo.
+     * Los hilos guest persisten porque XamLoaderTerminateTitle es stub en el
+     * motor (imports.cpp:466) y parchearlo está fuera de alcance, así que el
+     * resultado verificado es [Gta4EngineError.ENGINE] con la evidencia en
+     * [lastError] («cierre congelado y verificado…» o «anomalia real…» si el
+     * guest siguió produciendo frames): nunca se finge éxito.
      */
     fun shutdown(reason: Int): Gta4EngineError {
         val preflight = requireLoaded()

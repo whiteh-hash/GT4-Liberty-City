@@ -37,6 +37,12 @@
 #define GTA4B_LOGD(...) ((void)0)
 #endif
 
+// C-4 (B4): bounded quiescence verification after freeze. First probe resets
+// the engine's since-last-call window (discarded); the following probes must
+// report zero frames.
+static const int GTA4B_QUIESCENCE_PROBES = 4;
+static const int GTA4B_QUIESCENCE_INTERVAL_MS = 100;
+
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -592,26 +598,64 @@ void gta4b_set_background(uint8_t background) {
 }
 
 int gta4b_shutdown(uint32_t reason) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  if (reason < 1 || reason > 15) {
-    SetError("gta4b: reason %u fuera de rango (1..15)", reason);
-    return GTA4B_ERR_INVALID;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (reason < 1 || reason > 15) {
+      SetError("gta4b: reason %u fuera de rango (1..15)", reason);
+      return GTA4B_ERR_INVALID;
+    }
+    if (!g_started) {
+      SetError("gta4b: shutdown sin juego iniciado");
+      return GTA4B_ERR_NOT_LOADED;
+    }
+    // Real, proven part of the B4 sequence (INTEGRATION_FEASIBILITY.md B4):
+    // background freeze + surface detach. The switch/save files were already
+    // written atomically (tmp+fsync+rename); the game flushes its own saves.
+    if (g_symbols.set_background) g_symbols.set_background(t_env, nullptr, 1);
+    if (g_symbols.set_surface) g_symbols.set_surface(t_env, nullptr, nullptr);
+    g_started = false;
+    g_save_dir.clear();
+    g_switch_dir.clear();
   }
-  if (!g_started) {
-    SetError("gta4b: shutdown sin juego iniciado");
-    return GTA4B_ERR_NOT_LOADED;
+
+  // C-4 (B4) — bounded quiescence verification, WITHOUT holding the mutex:
+  // after the freeze the render thread must report zero frames. The first probe
+  // only resets the engine's since-last-call window (it covers pre-freeze
+  // frames) and is discarded; the remaining probes must all be zero.
+  // The guest threads persist either way because XamLoaderTerminateTitle is a
+  // stub in the engine (imports.cpp:466): the process-owned teardown would need
+  // an engine patch, which is out of scope. Both outcomes are therefore
+  // reported honestly as GTA4B_ERR_ENGINE, never faked OK:
+  // - "congelado y verificado": probes silent after the freeze (expected);
+  // - "anomalia": the guest kept producing frames despite the freeze.
+  float interval[2] = {0.0f, 0.0f};
+  int taken_probes = 0;
+  int alive_probes = 0;
+  char status[160] = {0};
+  for (int i = 0; i < GTA4B_QUIESCENCE_PROBES + 1; ++i) {
+    if (i > 0) usleep(GTA4B_QUIESCENCE_INTERVAL_MS * 1000);
+    if (g_symbols.frame_counter && ReadFrameInterval(t_env, interval)) {
+      if (i > 0) {
+        ++taken_probes;
+        if (interval[0] > 0.0f) ++alive_probes;
+      }
+    }
+    if (g_symbols.status && status[0] == '\0') ReadStatusText(t_env, status, sizeof(status));
   }
-  // Real, available part of the C-4 sequence: freeze + surface detach. The full
-  // guest teardown (clean save flush and exit) stays blocked on B4 and is declared
-  // with GTA4B_ERR_ENGINE instead of pretending success.
-  if (g_symbols.set_background) g_symbols.set_background(t_env, nullptr, 1);
-  if (g_symbols.set_surface) g_symbols.set_surface(t_env, nullptr, nullptr);
-  g_started = false;
-  g_save_dir.clear();
-  g_switch_dir.clear();
-  SetError("gta4b: shutdown parcial (congelacion + superficie fuera); secuencia "
-           "completa diferida a la etapa C-4, razon %u", reason);
-  return GTA4B_ERR_ENGINE;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (alive_probes > 0) {
+      SetError("gta4b: cierre con anomalia real — el motor produjo frames en %d de %d "
+               "sondeos tras la congelacion; status='%s'",
+               alive_probes, taken_probes, status);
+      return GTA4B_ERR_ENGINE;
+    }
+    SetError("gta4b: cierre congelado y verificado (%d sondeos sin frames); los hilos "
+             "guest persisten porque XamLoaderTerminateTitle es stub (B4, "
+             "imports.cpp:466); status='%s'",
+             taken_probes, status);
+    return GTA4B_ERR_ENGINE;
+  }
 }
 
 int gta4b_status(char* buf, size_t n) {

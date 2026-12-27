@@ -5,7 +5,7 @@
 // What this proves: dlopen/dlsym resolution of the engine's seven JNIEXPORT
 // symbols, ABI handshake + mask, option validation and joining, hot-switch file
 // writes with the engine's parser rules, frame-stats window math, pad/surface/
-// focus/background forwarding, shutdown partial sequence, last-error text.
+// focus/background forwarding, shutdown C-4 (quiescence verification), last-error text.
 //
 // What this does NOT prove (PENDIENTE DE VALIDACION on device with the real
 // libgta4iv.so): Vulkan surface present, guest-thread boot, real frame counter
@@ -302,19 +302,37 @@ int main() {
         "texto de estado reenviado");
   CheckEqInt(gta4b_status(nullptr, 10), GTA4B_ERR_INVALID, "status NULL -> ERR_INVALID");
 
-  Section("shutdown parcial (secuencia completa en C-4)");
+  Section("shutdown C-4 (congelacion + verificacion de quiescencia)");
+  // La congelacion (nativeSetBackground(true)) detiene el render: el counter
+  // del stub vuelve a cero antes de pedir el cierre.
+  StubSetCounter(0.0f, 0.0f);
   CheckEqInt(gta4b_shutdown(0), GTA4B_ERR_INVALID, "reason 0 -> ERR_INVALID");
   CheckEqInt(gta4b_shutdown(16), GTA4B_ERR_INVALID, "reason 16 -> ERR_INVALID");
   const int result = gta4b_shutdown(3);
   CheckEqInt(result, GTA4B_ERR_ENGINE,
-             "shutdown devuelve ERR_ENGINE (secuencia completa diferida a C-4)");
+             "shutdown devuelve ERR_ENGINE (los hilos guest persisten; stub B4)");
   CheckEqInt(StubBackgroundCalls(), 2, "shutdown congelo (background=1)");
   CheckEqInt(StubLastBackground(), 1, "background == 1");
   Check(StubLastSurface() == nullptr, "shutdown desacoplo la superficie");
-  Check(std::strstr(LastError(), "C-4") != nullptr,
-        "last_error explica que la secuencia completa es C-4");
+  Check(std::strstr(LastError(), "congelado y verificado") != nullptr,
+        "last_error reporta la quiescencia verificada (counter del stub en cero)");
+  Check(std::strstr(LastError(), "imports.cpp:466") != nullptr,
+        "last_error cita el stub de XamLoaderTerminateTitle (B4)");
   CheckEqInt(gta4b_set_option("quality", "alta"), GTA4B_ERR_NOT_LOADED,
              "set_option tras shutdown -> ERR_NOT_LOADED");
+
+  Section("reinicio tras shutdown + anomalia de quiescencia (C-4)");
+  // El bridge resetea su estado en shutdown: start vuelve a ser posible (el
+  // launcher puede rearmlar la sesion). El motor real seguiria vivo por el
+  // stub B4; el contraste de evidencia es lo que se verifica aqui.
+  CheckEqInt(gta4b_start("/game", SaveDir().c_str(), nullptr, 0), GTA4B_OK,
+             "start tras shutdown -> OK (estado reinicializado)");
+  StubSetCounter(60.0f, 16.0f);  // el guest SIGUE produciendo frames tras congelar
+  const int anomaly = gta4b_shutdown(2);
+  CheckEqInt(anomaly, GTA4B_ERR_ENGINE, "anomalia -> ERR_ENGINE (nunca OK fingido)");
+  Check(std::strstr(LastError(), "anomalia real") != nullptr,
+        "last_error distingue la anomalia de la quiescencia verificada");
+  StubSetCounter(0.0f, 0.0f);
 
   std::printf("\n%d comprobaciones, %d fallos\n", g_checks, g_failures);
   if (g_failures == 0) {
