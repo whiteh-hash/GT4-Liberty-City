@@ -179,7 +179,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         savedConfig = saved,
                         draftConfig = saved,
                         configWarning = null,
-                        toastMessage = "Preferencias guardadas; los ajustes gráficos aún no están conectados al motor." ,
+                        toastMessage = "Preferencias guardadas; los ajustes gráficos aún no están conectados al motor.",
                     )
                 }
             }.onFailure { err ->
@@ -219,7 +219,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         presetStore = saved,
                         draftControlSettings = saved.settings,
-                        toastMessage = "Controles guardados localmente; aún no se envían al motor." ,
+                        toastMessage = "Controles guardados localmente; aún no se envían al motor.",
                     )
                 }
             }
