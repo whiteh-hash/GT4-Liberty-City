@@ -163,3 +163,80 @@ Correcciones aplicadas tras la última sesión del agente (un commit y un push p
 6. `fix(ci)`/`fix(test)`: `repo.maven.apache.org` responde **HTTP 429** a los runners de GitHub Actions y la descarga del runtime nativo de Robolectric fallaba de forma intermitente. Se añadió el espejo oficial de Google de Maven Central: para el grupo `org.robolectric` en los repositorios de Gradle (`settings.gradle.kts`) y para el fetcher propio de Robolectric vía `robolectric.dependency.repo.url` en las tareas de test.
 
 Estado tras estas correcciones: sin cambios funcionales de código — solo compilación/CI. C-1 sigue siendo la última etapa implementada; **C-2 (GameHost) NO IMPLEMENTADO**, igual que las etapas C-3…C-6 y los bloqueadores listados arriba.
+
+---
+
+# Etapa C-2 — GameHost: máquina de estados de sesión + anfitrión del juego
+
+**Fecha:** 28 de diciembre de 2026 · **Rama:** `gta4-android-arm64` · **Base:** `d629754` (C-1 + merge de main). Commits `8602f55`…`36c393c`.
+
+## Implementación
+
+- **`engine/GameSessionController.kt`** (nuevo) — máquina de estados pura (sin tipos Android, superficie como `Any?`): `Idle → Preparing → Ready(bootable) / Blocked → Starting → Active(RUNNING/PAUSED/BACKGROUNDED) → Failed / ShuttingDown → Terminated`. Escritura de switches de arranque ANTES de `start` (la primera lectura del motor ocurre antes del primer frame; `vk_driver` es solo de arranque). Detección honesta de parada: `sample_count=0` SOLO con superficie acoplada y fase RUNNING, umbral 240 sondeos × 500 ms = 120 s (carga de GTA IV puede tardar minutos; configurable). Shutdown que nunca finge éxito: `ENGINE` → `Terminated(cleanExit=false)` con el detalle del bridge.
+- **`ui/game/GameHost.kt`** (nuevo) — SurfaceView (attach/detach por `SurfaceHolder`), ON_RESUME/ON_PAUSE → foco/fondo (el motor pulsa START 200 ms al perder foco, android_app.cpp:212-223), sondeo 500 ms, diálogos honestos Blocked/Failed, salida al menú SOLO tras `Terminated`.
+- **Wiring**: `AppScreen.GAME`; `LauncherViewModel` posee `Gta4Engine(JniEngineNative())` + controlador, gate REAL `gameBootReady` (map del estado: Ready && bootable); `canBootNative` de «Continuar» pasó de hardcodeado `false` a computado — sin motor empaquetado el botón sigue deshabilitado, ahora por verificación real.
+
+## Pruebas (evidencia)
+
+- **`GameSessionControllerTest`** — 19 pruebas JVM con sustituto tipado de `EngineNative`: compuerta de API ANTES de cargar (loader no invocado con API 25), Ready bootable/no-bootable, re-armado desde Terminated, switches exactos en el padre del save dir (frame_limit/quality/shadows/draw_distance/fog/density + autos a 0, vk_driver solo si el selector lo pide), no-ops honestos (sin motor, desde Idle), fallo IO de switches sin llamar a start, fallo tipado de start, superficie reenviada fiel, foco/fondo, stats reales del bridge, pausa nunca declara parada, umbral solo con superficie, reinicio del contador con frames, shutdown parcial ABI v1, shutdown OK futuro, cierre trivial desde Idle, no-op repetido, cierre desde Failed. **CI: pendiente del run de `36c393c`; en C-1 la suite completa fue verde (47 tests) y estas 19 se añaden al mismo runner.**
+
+## Estado del checklist
+
+- **UI-09 (Navegación y salida): Pendiente → PARCIAL.** Ciclo de vida de sesión real probado en JVM (foco/fondo/superficie/cierre/re-armado); salida/reentrada sin corrupción de saves (gate del plan) queda PENDIENTE DE VALIDACIÓN en dispositivo.
+- ENG-02 sigue BLOCKED para ejecución (sin `.so` real) pero el camino C-0…C-4 está implementado y probado en sus términos verificables.
+
+---
+
+# Etapa C-3 (a–e) — conexión pantalla por pantalla (sin tocar el diseño)
+
+## a) Continuar: saves REALES del motor (R12) — commit `97457af`
+
+- **`data/engine/MotorSaveRepository.kt`** (nuevo): lee `<slot>.xcontent` (XCONTENT_DATA 308 bytes BE, rex/system/xam/content_manager.h:44-77) hermano de la carpeta en `<filesDir>/save_gta4` (GTA4_SAVE_DIR). Registro ilegible o sin carpeta NO aparece; tipo ≠ SAVEDATA o nombre ≠ carpeta aparecen CORRUPT (como el motor los marca). Proyección de solo lectura a `SaveSlot` con origen `Motor (xcontent)`, SHA-256 real del registro, campos no inventados (progreso 0, ubicación «—»). «Administrar Datos» sigue solo con ranuras JSON del launcher.
+- 7 pruebas JVM (registros construidos byte a byte). **UI-02: Parcial** (listado real R12 implementado; «save real cargado» en juego → dispositivo).
+
+## b) Nueva Partida: inspección real de GTA4_GAME_DIR — commit `35e36f6`
+
+- **`data/engine/GameContentValidator.kt`** (nuevo): hechos observables (carpeta, elementos, `default.xex` presente/tamaño — único marcador documentado, FEASIBILITY:51). NO declara suficiencia (C-5). «Crear Ranura Inicial» arranca solo con contenido Y gate abierto; si no, toast con la cadena exacta de razones. 4 pruebas JVM. **UI-03: Parcial** (validación real; inicio de campaña verificado → C-5 + dispositivo).
+
+## c) Configuración en caliente — commit `b5c230b`
+
+- `applyConfig` con sesión Active reescribe los switches calientes junto al save dir; el motor los re-lee cada 1 s (graphics.cpp:209-267). `vk_driver` nunca en caliente (vk_driver.cpp:12-13). El texto «los ajustes gráficos aún no están conectados al motor» ya no era verdad y se retiró. **UI-04: Parcial** (canal real; aplicación efectiva en el renderer → dispositivo).
+
+## d) Rendimiento: FPS del juego separado — commit `b5c230b`
+
+- PerformanceScreen añade «FPS del Juego (motor)»: ventana real del bridge (p50/p99, muestras, peor frame, texto de `nativeStatus`), mismos componentes del diseño; sin sesión → «sin motor activo». R11 aplicado. **UI-05: Parcial** (telemetría de juego real por bridge; validación en dispositivo pendiente).
+
+## e) Controles: overlay → pad real — commit `a0d6166`
+
+- `GameHostScreen` monta `GamepadOverlay` (C-1) con el preset activo y ajustes persistidos SOLO con sesión Active; canal único `PadState` → `Gta4Engine.setPad` → `gta4b_set_pad` → `nativeSetPad` → `os::touch_pad` (contrato u16/u8/i16 Y-arriba). **UI-06: Parcial** (canal completo implementado y probado en JVM desde C-1; entrada real en el juego → dispositivo).
+
+---
+
+# Etapa C-4 — cierre B4 con verificación de quiescencia (commit `36c393c`)
+
+- **`gta4b_shutdown`**: congelar (`nativeSetBackground(1)`) + desacoplar superficie + sondeos acotados del frame counter NATIVO (primer sondeo reinicia la ventana del motor y se descarta; 4 × 100 ms deben ser cero), sin retener el mutex durante los sondeos.
+- Dos desenlaces con evidencia en `last_error`, ambos honestamente `ENGINE` porque los hilos guest persisten (`XamLoaderTerminateTitle` es stub, imports.cpp:466; parchear el motor está fuera de alcance): «cierre congelado y verificado (N sondeos sin frames)» vs «cierre con anomalía real — el motor produjo frames tras congelar». **Nunca OK fingido.**
+- El estado del bridge se reinicializa: `start` tras shutdown vuelve a ser posible (re-armado de sesión), probado en host.
+- **Evidencia ejecutada localmente:** `bridge/tests/run_host_tests.sh` — `g++ -std=c++17 -Wall -Wextra -Werror`, **82/82 PASS** (`CONTRATO DE HOST: OK`), incluidas las secciones nuevas: quiescencia verificada, cita del stub B4, anomalía diferenciada y reinicio tras shutdown.
+- **UI-09** sigue Parcial hasta la prueba de salida/reentrada en dispositivo (UI-09 gate del plan).
+
+## Estado del checklist tras C-2…C-4 (sin motor empaquetado)
+
+| ID | Estado anterior | Ahora | Fundamento |
+|---|---|---|---|
+| UI-02 | Pendiente | **Parcial** | Saves reales del motor listados (R12) + arranque honesto; «save real cargado» → dispositivo |
+| UI-03 | Pendiente | **Parcial** | Validación real de contenido + arranque honesto; inicio verificado → C-5 |
+| UI-04 | Pendiente | **Parcial** | Switches calientes escritos en arranque y en vivo; efecto en renderer → dispositivo |
+| UI-05 | Pendiente | **Parcial** | FPS del juego por bridge (ventana nativa) separado del launcher; captura → dispositivo |
+| UI-06 | Pendiente | **Parcial** | Canal overlay→pad completo; entrada en juego → dispositivo |
+| UI-09 | Pendiente | **Parcial** | Ciclo de vida y cierre C-4 probados en JVM/host; salida/reentrada → dispositivo |
+| ENG-02 | BLOCKED | **Parcial** | C-0…C-4 implementados con contrato real; «prueba de ejecución» → C-5/C-6 |
+| UI-01/07/08/10/11/12/13, VIS-01 | sin cambio | sin cambio | El diseño visual no fue tocado; editor/presets ya estaban (C-1); device gates pendientes |
+| ENG-01 | sin cambio | sin cambio | El CI compila launcher+bridge arm64; build D con motor y hash de APK → C-5 |
+| ENG-03/ENG-04 | sin cambio | sin cambio | REQUIEREN DISPOSITIVO (Galaxy S20 FE 5G, SM-G781U) — PENDIENTE DE VALIDACIÓN |
+
+## Bloqueadores restantes (inmutados)
+
+1. `libgta4iv.so` arm64 del motor — requiere ISO del usuario + `tools/build-android.sh` (C-5). Sin él: sin arranque real, sin telemetría de juego, sin validación de switches en caliente.
+2. Dispositivo de referencia (Galaxy S20 FE 5G / SM-G781U) para UI-02…UI-13, ENG-03/04 y 45/60 FPS.
+3. C-3f: backups reales de saves del motor en «Administrar Datos» (hoy el gestor opera solo JSON del launcher — honesto).

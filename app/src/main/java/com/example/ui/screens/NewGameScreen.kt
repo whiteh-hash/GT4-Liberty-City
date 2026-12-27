@@ -40,6 +40,7 @@ import com.example.ui.theme.LibertyTextSecondary
 fun NewGameScreen(
     onStartCampaign: () -> Unit,
     onOpenSettings: () -> Unit,
+    gameContentStatus: String?,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -81,6 +82,14 @@ fun NewGameScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = LibertyTextSecondary,
                         )
+                        if (gameContentStatus != null) {
+                            // C-3b: inspección real de GTA4_GAME_DIR, sin promesas.
+                            Text(
+                                text = gameContentStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LibertyTextSecondary,
+                            )
+                        }
                         Spacer(Modifier.height(4.dp))
                         Button(
                             onClick = onStartCampaign,
