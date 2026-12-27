@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">Liberty IV</string>
+    <string name="title_grand_theft">grand theft</string>
+    <string name="title_auto">auto</string>
+    <string name="title_numeral">IV</string>
+    <string name="title_subtitle">Liberty City</string>
+
+    <string name="menu_continue">Continuar Partida</string>
+    <string name="menu_new_game">Nueva Partida</string>
+    <string name="menu_settings">Configuración</string>
+    <string name="menu_performance">Rendimiento</string>
+    <string name="menu_controls">Controles</string>
+    <string name="menu_about">Acerca del Port</string>
+    <string name="menu_data_manager">Administrar Datos</string>
+    <string name="menu_exit">Salir</string>
+
+    <string name="bottom_attribution_title">Liberty City</string>
+    <string name="bottom_attribution_sub">Proyecto independiente · No oficial</string>
+
+    <string name="legend_select">Seleccionar</string>
+    <string name="legend_back">Atrás</string>
+    <string name="legend_close">Cerrar</string>
+    <string name="legend_apply">Aplicar</string>
+    <string name="legend_reset">Restablecer Valores</string>
+    <string name="legend_diagnostic">Diagnóstico</string>
+    <string name="legend_clear_cache">Limpiar Caché</string>
+    <string name="legend_save">Guardar</string>
+
+    <string name="cd_hero_background">Panorama de Liberty City al atardecer con puente colgante y helicóptero</string>
+    <string name="cd_city_avenue">Avenida urbana al anochecer con puente metálico y patrulla</string>
+    <string name="cd_harbor_night">Vista nocturna del puerto y puente iluminado</string>
+    <string name="cd_emblem">Emblema IV sobre escudo oscuro</string>
+    <string name="cd_back">Volver al menú principal</string>
+    <string name="cd_previous_option">Opción anterior</string>
+    <string name="cd_next_option">Opción siguiente</string>
+</resources>

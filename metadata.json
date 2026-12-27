@@ -1,0 +1,6 @@
+{
+  "name": "Liberty IV",
+  "description": "Launcher nativo Android ARM64 en formato horizontal para campaña individual de Liberty City: configuración persistente, modo pantalla completa sin bordes, editor de controles táctiles con presets, telemetría real de dispositivo y gestor de partidas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

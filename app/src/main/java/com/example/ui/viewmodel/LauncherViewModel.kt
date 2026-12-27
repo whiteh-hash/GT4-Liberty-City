@@ -1,0 +1,591 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.engine.DeviceCapabilities
+import com.example.data.engine.DeviceInfo
+import com.example.data.engine.RealTelemetryMonitor
+import com.example.data.model.AppScreen
+import com.example.data.model.AuditEvent
+import com.example.data.model.BackupEntry
+import com.example.data.model.ControlGlobalSettings
+import com.example.data.model.ControlId
+import com.example.data.model.DisplayModeOption
+import com.example.data.model.EngineConfig
+import com.example.data.model.MainMenuItem
+import com.example.data.model.SaveSlot
+import com.example.data.model.TelemetrySnapshot
+import com.example.data.model.TouchControlItem
+import com.example.data.model.TouchPreset
+import com.example.data.model.TouchPresetStoreState
+import com.example.data.storage.ConfigRepository
+import com.example.data.storage.SaveManagerRepository
+import com.example.data.storage.TouchPresetRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class LauncherUiState(
+    val currentScreen: AppScreen = AppScreen.MAIN_MENU,
+    val selectedMenuItem: MainMenuItem = MainMenuItem.CONTINUE_GAME,
+    val savedConfig: EngineConfig = EngineConfig(),
+    val draftConfig: EngineConfig = EngineConfig(),
+    val configWarning: String? = null,
+    val displayModes: List<DisplayModeOption> = emptyList(),
+    val deviceInfo: DeviceInfo? = null,
+    val saveSlots: List<SaveSlot> = emptyList(),
+    val selectedSaveId: String? = null,
+    val backups: List<BackupEntry> = emptyList(),
+    val presetStore: TouchPresetStoreState = TouchPresetStoreState(),
+    val draftControlSettings: ControlGlobalSettings = ControlGlobalSettings(),
+    val editorPresetId: String? = null,
+    val editorControls: List<TouchControlItem> = emptyList(),
+    val editorSelectedControl: ControlId? = ControlId.MOVE_STICK,
+    val editorGridSnap: Boolean = false,
+    val editorDirty: Boolean = false,
+    val auditLog: List<AuditEvent> = emptyList(),
+    val diagnosticJson: String? = null,
+    val showExitDialog: Boolean = false,
+    val toastMessage: String? = null,
+    val cacheBytesText: String = "0 KB",
+) {
+    val configDirty: Boolean
+        get() = draftConfig != savedConfig
+
+    val controlSettingsDirty: Boolean
+        get() = draftControlSettings != presetStore.settings
+
+    val selectedSave: SaveSlot?
+        get() = saveSlots.firstOrNull { it.id == selectedSaveId } ?: saveSlots.firstOrNull()
+}
+
+class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val context: Context = application.applicationContext
+    private val configRepo = ConfigRepository(context.filesDir)
+    private val presetRepo = TouchPresetRepository(context.filesDir)
+    private val saveRepo = SaveManagerRepository(context.filesDir)
+    private val capabilities = DeviceCapabilities(context)
+    val telemetry = RealTelemetryMonitor(context)
+
+    private val _uiState = MutableStateFlow(LauncherUiState())
+    val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
+
+    val telemetrySnapshot: StateFlow<TelemetrySnapshot> = telemetry.snapshot
+
+    init {
+        loadInitialState()
+    }
+
+    private fun loadInitialState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cfgLoad = configRepo.load()
+            val presetLoad = presetRepo.load()
+            val saves = saveRepo.listSaves()
+            val backups = saveRepo.listBackups()
+            val displayModes = capabilities.querySupportedDisplayModes()
+            val deviceInfo = capabilities.queryDeviceInfo()
+            val cacheBytes = calculateDirSize(context.cacheDir)
+
+            _uiState.update {
+                it.copy(
+                    savedConfig = cfgLoad.config,
+                    draftConfig = cfgLoad.config,
+                    configWarning = cfgLoad.warning,
+                    displayModes = displayModes,
+                    deviceInfo = deviceInfo,
+                    saveSlots = saves,
+                    selectedSaveId = saves.firstOrNull()?.id,
+                    backups = backups,
+                    presetStore = presetLoad,
+                    draftControlSettings = presetLoad.settings,
+                    cacheBytesText = formatBytes(cacheBytes),
+                    auditLog = listOf(
+                        AuditEvent(System.currentTimeMillis(), "SISTEMA", "Ajustes, controles y partidas listos."),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun navigateTo(screen: AppScreen) {
+        _uiState.update { state ->
+            when (screen) {
+                AppScreen.SETTINGS -> state.copy(currentScreen = screen, draftConfig = state.savedConfig)
+                AppScreen.CONTROLS -> state.copy(currentScreen = screen, draftControlSettings = state.presetStore.settings)
+                AppScreen.TOUCH_EDITOR -> {
+                    val active = state.presetStore.activePreset
+                    state.copy(
+                        currentScreen = screen,
+                        editorPresetId = active.id,
+                        editorControls = active.controls,
+                        editorSelectedControl = ControlId.MOVE_STICK,
+                        editorDirty = false,
+                    )
+                }
+                else -> state.copy(currentScreen = screen)
+            }
+        }
+        if (screen == AppScreen.PERFORMANCE) {
+            telemetry.forceRefresh()
+            refreshCacheSize()
+        } else if (screen == AppScreen.DATA_MANAGER || screen == AppScreen.CONTINUE_GAME) {
+            refreshSavesAndBackups()
+        }
+    }
+
+    fun activateMainMenuItem(item: MainMenuItem) {
+        _uiState.update { it.copy(selectedMenuItem = item) }
+        val target = item.screen
+        if (target == null) {
+            _uiState.update { it.copy(showExitDialog = true) }
+        } else {
+            navigateTo(target)
+        }
+    }
+
+    fun navigateBack() {
+        val current = _uiState.value.currentScreen
+        when (current) {
+            AppScreen.TOUCH_EDITOR -> _uiState.update { it.copy(currentScreen = AppScreen.CONTROLS) }
+            AppScreen.MAIN_MENU -> _uiState.update { it.copy(showExitDialog = true) }
+            else -> _uiState.update { it.copy(currentScreen = AppScreen.MAIN_MENU) }
+        }
+    }
+
+    fun dismissExitDialog() = _uiState.update { it.copy(showExitDialog = false) }
+    fun clearToast() = _uiState.update { it.copy(toastMessage = null) }
+
+    // ---- Settings ----
+    fun updateDraftConfig(transform: (EngineConfig) -> EngineConfig) {
+        _uiState.update { it.copy(draftConfig = transform(it.draftConfig)) }
+    }
+
+    fun applyConfig() {
+        val draft = _uiState.value.draftConfig
+        viewModelScope.launch(Dispatchers.IO) {
+            configRepo.save(draft).onSuccess { saved ->
+                appendAudit("CONFIG", "Configuración guardada.")
+                _uiState.update {
+                    it.copy(
+                        savedConfig = saved,
+                        draftConfig = saved,
+                        configWarning = null,
+                        toastMessage = "Configuración aplicada.",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = "Error: ${err.message}") }
+            }
+        }
+    }
+
+    fun resetConfigToDefault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            configRepo.resetToDefault().onSuccess { saved ->
+                appendAudit("CONFIG", "Valores predeterminados restaurados.")
+                _uiState.update {
+                    it.copy(
+                        savedConfig = saved,
+                        draftConfig = saved,
+                        configWarning = null,
+                        toastMessage = "Valores restablecidos.",
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Controls & Presets ----
+    fun updateDraftControlSettings(transform: (ControlGlobalSettings) -> ControlGlobalSettings) {
+        _uiState.update { it.copy(draftControlSettings = transform(it.draftControlSettings)) }
+    }
+
+    fun applyControlSettings() {
+        val current = _uiState.value
+        val updated = current.presetStore.copy(settings = current.draftControlSettings)
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.save(updated).onSuccess { saved ->
+                appendAudit("CONTROLES", "Controles guardados (${saved.activePreset.name}).")
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        toastMessage = "Controles guardados.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetControlsToDefault() {
+        val resetState = _uiState.value.presetStore.copy(settings = ControlGlobalSettings())
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.restoreDefaultLayout(resetState).onSuccess { saved ->
+                appendAudit("CONTROLES", "Distribución predeterminada restaurada.")
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        toastMessage = "Layout restablecido.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectEditorPreset(presetId: String) {
+        val target = _uiState.value.presetStore.presets.firstOrNull { it.id == presetId } ?: return
+        val updatedStore = _uiState.value.presetStore.copy(
+            settings = _uiState.value.presetStore.settings.copy(activePresetId = target.id),
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.save(updatedStore).onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        editorPresetId = target.id,
+                        editorControls = target.controls,
+                        editorDirty = false,
+                        toastMessage = "Preset: ${target.name}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectEditorControl(controlId: ControlId) = _uiState.update { it.copy(editorSelectedControl = controlId) }
+    fun toggleEditorGridSnap() = _uiState.update { it.copy(editorGridSnap = !it.editorGridSnap) }
+
+    fun moveEditorControl(controlId: ControlId, normX: Float, normY: Float) {
+        val snap = _uiState.value.editorGridSnap
+        val finalX = if (snap) (Math.round(normX * 20f) / 20f) else normX
+        val finalY = if (snap) (Math.round(normY * 20f) / 20f) else normY
+        _uiState.update { state ->
+            state.copy(
+                editorControls = state.editorControls.map { item ->
+                    if (item.id == controlId) item.copy(x = finalX, y = finalY).clamped() else item
+                },
+                editorSelectedControl = controlId,
+                editorDirty = true,
+            )
+        }
+    }
+
+    fun updateSelectedControlStyle(scale: Float? = null, opacity: Float? = null, visible: Boolean? = null) {
+        val selected = _uiState.value.editorSelectedControl ?: return
+        _uiState.update { state ->
+            state.copy(
+                editorControls = state.editorControls.map { item ->
+                    if (item.id == selected) {
+                        item.copy(
+                            scale = scale ?: item.scale,
+                            opacity = opacity ?: item.opacity,
+                            visible = visible ?: item.visible,
+                        ).clamped()
+                    } else item
+                },
+                editorDirty = true,
+            )
+        }
+    }
+
+    fun saveCurrentEditorPreset(refWidth: Int, refHeight: Int) {
+        val state = _uiState.value
+        val presetId = state.editorPresetId ?: state.presetStore.activePreset.id
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.updatePresetControls(state.presetStore, presetId, state.editorControls, refWidth, refHeight)
+                .onSuccess { saved ->
+                    appendAudit("PRESET", "Guardado '${saved.activePreset.name}'.")
+                    _uiState.update {
+                        it.copy(
+                            presetStore = saved,
+                            draftControlSettings = saved.settings,
+                            editorDirty = false,
+                            toastMessage = "Preset guardado.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createNewPreset(name: String, refWidth: Int, refHeight: Int) {
+        val state = _uiState.value
+        val controls = state.editorControls.ifEmpty { state.presetStore.activePreset.controls }
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.createPreset(state.presetStore, name, controls, refWidth, refHeight).onSuccess { saved ->
+                val created = saved.activePreset
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        editorPresetId = created.id,
+                        editorControls = created.controls,
+                        editorDirty = false,
+                        toastMessage = "Creado '${created.name}'.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun duplicatePreset(sourceId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.duplicatePreset(_uiState.value.presetStore, sourceId).onSuccess { saved ->
+                val created = saved.activePreset
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        editorPresetId = created.id,
+                        editorControls = created.controls,
+                        editorDirty = false,
+                        toastMessage = "Duplicado '${created.name}'.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun renamePreset(presetId: String, newName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.renamePreset(_uiState.value.presetStore, presetId, newName).onSuccess { saved ->
+                _uiState.update { it.copy(presetStore = saved, toastMessage = "Nombre actualizado.") }
+            }
+        }
+    }
+
+    fun deletePreset(presetId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.deletePreset(_uiState.value.presetStore, presetId).onSuccess { saved ->
+                val active = saved.activePreset
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        editorPresetId = active.id,
+                        editorControls = active.controls,
+                        editorDirty = false,
+                        toastMessage = "Preset eliminado.",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = err.message ?: "No se pudo eliminar") }
+            }
+        }
+    }
+
+    fun restoreDefaultEditorLayout() {
+        val defaultControls = TouchPreset.createDefault().controls
+        viewModelScope.launch(Dispatchers.IO) {
+            presetRepo.restoreDefaultLayout(_uiState.value.presetStore).onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        presetStore = saved,
+                        draftControlSettings = saved.settings,
+                        editorPresetId = saved.activePreset.id,
+                        editorControls = defaultControls,
+                        editorDirty = false,
+                        toastMessage = "Layout predeterminado restaurado.",
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Saves & Backups ----
+    fun selectSave(slotId: String) = _uiState.update { it.copy(selectedSaveId = slotId) }
+
+    fun refreshSavesAndBackups() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saves = saveRepo.listSaves()
+            val backups = saveRepo.listBackups()
+            _uiState.update {
+                it.copy(
+                    saveSlots = saves,
+                    selectedSaveId = saves.firstOrNull { s -> s.id == it.selectedSaveId }?.id ?: saves.firstOrNull()?.id,
+                    backups = backups,
+                )
+            }
+        }
+    }
+
+    fun createNewCampaignSave() {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.createSaveSlot(
+                title = "Historia Principal",
+                chapter = "Prólogo",
+                location = "Liberty City",
+                progressPercent = 0f,
+                source = "Nueva partida",
+                thumbnailVariant = 0,
+            ).onSuccess { slot ->
+                val saves = saveRepo.listSaves()
+                appendAudit("PARTIDAS", "Nueva partida guardada: ${slot.fileName}")
+                _uiState.update {
+                    it.copy(
+                        saveSlots = saves,
+                        selectedSaveId = slot.id,
+                        currentScreen = AppScreen.CONTINUE_GAME,
+                        toastMessage = "Nueva partida creada.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun createSnapshotSave() {
+        val nextIdx = _uiState.value.saveSlots.size + 1
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.createSaveSlot(
+                title = "Historia Principal #$nextIdx",
+                chapter = "Liberty City",
+                location = "Broker",
+                progressPercent = 0f,
+                source = "Guardado manual",
+                thumbnailVariant = nextIdx % 2,
+            ).onSuccess { slot ->
+                appendAudit("PARTIDAS", "Guardado: ${slot.fileName}")
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Partida guardada.") }
+            }
+        }
+    }
+
+    fun loadSelectedSave(slot: SaveSlot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.verifyAndLoad(slot).onSuccess { verified ->
+                appendAudit("PARTIDAS", "Verificada: ${verified.title}")
+                _uiState.update {
+                    it.copy(selectedSaveId = verified.id, toastMessage = "Partida verificada: ${verified.title}")
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = err.message ?: "Error al cargar") }
+            }
+        }
+    }
+
+    fun backupSlot(slot: SaveSlot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.backupSlot(slot).onSuccess { entry ->
+                appendAudit("COPIAS", "Copia creada: ${entry.fileName}")
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Copia creada.") }
+            }
+        }
+    }
+
+    fun restoreBackup(backup: BackupEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.restoreBackup(backup).onSuccess {
+                appendAudit("COPIAS", "Copia restaurada: ${backup.fileName}")
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Copia restaurada.") }
+            }
+        }
+    }
+
+    fun deleteSlot(slot: SaveSlot) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.deleteSlot(slot).onSuccess {
+                appendAudit("PARTIDAS", "Eliminada: ${slot.fileName}")
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Partida eliminada.") }
+            }
+        }
+    }
+
+    fun deleteBackup(backup: BackupEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.deleteBackup(backup).onSuccess {
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Copia eliminada.") }
+            }
+        }
+    }
+
+    fun importSaveJson(rawJson: String, label: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveRepo.importSaveJson(rawJson, label).onSuccess { slot ->
+                appendAudit("IMPORTAR", "Importada: ${slot.fileName}")
+                refreshSavesAndBackups()
+                _uiState.update { it.copy(toastMessage = "Partida importada.") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = "Error: ${err.message}") }
+            }
+        }
+    }
+
+    fun exportSelectedSaveJson(): String? =
+        _uiState.value.selectedSave?.let { saveRepo.exportSaveJson(it).getOrNull() }
+
+    // ---- Performance Diagnostics & Cache ----
+    fun generateDiagnosticReport() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val info = capabilities.queryDeviceInfo()
+            val modes = capabilities.querySupportedDisplayModes()
+            val json = capabilities.buildDiagnosticJson(info, modes)
+            _uiState.update { it.copy(deviceInfo = info, displayModes = modes, diagnosticJson = json) }
+        }
+    }
+
+    fun dismissDiagnosticModal() = _uiState.update { it.copy(diagnosticJson = null) }
+
+    fun copyDiagnosticToClipboard() {
+        val text = _uiState.value.diagnosticJson ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Diagnostico", text))
+        _uiState.update { it.copy(toastMessage = "Copiado al portapapeles.") }
+    }
+
+    fun clearAppCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val before = calculateDirSize(context.cacheDir)
+            context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+            val after = calculateDirSize(context.cacheDir)
+            val freed = (before - after).coerceAtLeast(0L)
+            _uiState.update {
+                it.copy(
+                    cacheBytesText = formatBytes(after),
+                    toastMessage = "Caché limpiada (${formatBytes(freed)}).",
+                )
+            }
+        }
+    }
+
+    private fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(cacheBytesText = formatBytes(calculateDirSize(context.cacheDir))) }
+        }
+    }
+
+    private fun appendAudit(category: String, message: String, isError: Boolean = false) {
+        val entry = AuditEvent(System.currentTimeMillis(), category, message, isError)
+        _uiState.update { it.copy(auditLog = (listOf(entry) + it.auditLog).take(30)) }
+    }
+
+    private fun calculateDirSize(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024L -> "%.2f MB".format(bytes / (1024f * 1024f))
+        bytes >= 1024L -> "%.1f KB".format(bytes / 1024f)
+        else -> "$bytes B"
+    }
+
+    override fun onCleared() {
+        telemetry.stop()
+        super.onCleared()
+    }
+}
