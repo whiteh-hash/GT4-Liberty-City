@@ -168,6 +168,7 @@ private fun LibertyLauncherApp(
                 AppScreen.NEW_GAME -> NewGameScreen(
                     onStartCampaign = viewModel::createNewCampaignSave,
                     onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                    gameContentStatus = state.gameContentStatus,
                     onBack = viewModel::navigateBack,
                 )
 

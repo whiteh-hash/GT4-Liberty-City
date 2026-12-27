@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.engine.DeviceCapabilities
 import com.example.data.engine.DeviceInfo
+import com.example.data.engine.GameContentValidator
 import com.example.data.engine.MotorSaveRepository
 import com.example.data.engine.RealTelemetryMonitor
 import com.example.data.engine.SwitchWriter
@@ -63,6 +64,7 @@ data class LauncherUiState(
     val editorDirty: Boolean = false,
     val auditLog: List<AuditEvent> = emptyList(),
     val diagnosticJson: String? = null,
+    val gameContentStatus: String? = null,
     val showExitDialog: Boolean = false,
     val toastMessage: String? = null,
     val cacheBytesText: String = "0 KB",
@@ -85,6 +87,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val saveRepo = SaveManagerRepository(context.filesDir)
     /** Saves REALES del motor (save_gta4): solo lectura, formato XCONTENT_DATA. */
     private val motorSaveRepo = MotorSaveRepository(File(context.filesDir, "save_gta4"))
+
+    /** GTA4_GAME_DIR: donde C-5 colocará el contenido de la instalación. */
+    private val gameDir: File by lazy {
+        File(context.getExternalFilesDir(null) ?: File(context.filesDir, "external"), "gta4")
+    }
+    private val gameContentValidator = GameContentValidator(gameDir)
     private val capabilities = DeviceCapabilities(context)
     val telemetry = RealTelemetryMonitor(context)
 
@@ -169,6 +177,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             refreshCacheSize()
         } else if (screen == AppScreen.DATA_MANAGER || screen == AppScreen.CONTINUE_GAME) {
             refreshSavesAndBackups()
+        } else if (screen == AppScreen.NEW_GAME) {
+            // C-3b: inspección REAL de GTA4_GAME_DIR para el resumen en pantalla.
+            viewModelScope.launch(Dispatchers.IO) {
+                val summary = gameContentValidator.validate().summary()
+                _uiState.update { it.copy(gameContentStatus = summary) }
+            }
         }
     }
 
@@ -500,15 +514,50 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 source = "Nueva partida",
                 thumbnailVariant = 0,
             ).onSuccess { slot ->
-                val saves = saveRepo.listSaves()
+                val saves = listContinueSaves()
                 appendAudit("PARTIDAS", "Nueva partida guardada: ${slot.fileName}")
+
+                // C-3b: arranque real solo con contenido del juego Y gate abierto.
+                val content = gameContentValidator.validate()
+                _uiState.update { it.copy(gameContentStatus = content.summary()) }
+                if (content.hasContent) {
+                    sessionController.prepare()
+                }
+                if (!content.hasContent || !sessionController.canBoot) {
+                    val reason = buildString {
+                        if (!content.hasContent) {
+                            append("El contenido del juego no está en ${gameDir.path}. ")
+                        }
+                        if (!sessionController.canBoot) {
+                            when (val s = sessionController.state.value) {
+                                is GameSessionState.Ready ->
+                                    append(s.blockedReason ?: "El motor no está empaquetado (C-5).")
+                                is GameSessionState.Blocked -> append(s.reason)
+                                is GameSessionState.Failed -> append(s.reason)
+                                else -> append("El motor no está disponible en este build (etapa C-5).")
+                            }
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            saveSlots = saves,
+                            selectedSaveId = slot.id,
+                            currentScreen = AppScreen.CONTINUE_GAME,
+                            toastMessage = "Ranura local creada. $reason",
+                        )
+                    }
+                    return@onSuccess
+                }
                 _uiState.update {
-                    it.copy(
-                        saveSlots = saves,
-                        selectedSaveId = slot.id,
-                        currentScreen = AppScreen.CONTINUE_GAME,
-                        toastMessage = "Ranura local creada. El motor del juego aún no está conectado.",
-                    )
+                    it.copy(saveSlots = saves, selectedSaveId = slot.id)
+                }
+                sessionController.launch(gameDir, File(context.filesDir, "save_gta4").apply { mkdirs() }, _uiState.value.savedConfig)
+                when (val after = sessionController.state.value) {
+                    is GameSessionState.Active ->
+                        _uiState.update { it.copy(currentScreen = AppScreen.GAME) }
+                    is GameSessionState.Failed ->
+                        _uiState.update { it.copy(currentScreen = AppScreen.CONTINUE_GAME, toastMessage = after.reason) }
+                    else -> Unit
                 }
             }
         }
@@ -590,10 +639,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             // GTA4_SAVE_DIR del launcher (padre = directorio de switches calientes)
             // y GTA4_GAME_DIR con los materiales del juego (C-5 los puebla).
             val saveDir = File(context.filesDir, "save_gta4").apply { mkdirs() }
-            val gameDir = File(
-                context.getExternalFilesDir(null) ?: File(context.filesDir, "external"),
-                "gta4",
-            )
             sessionController.launch(gameDir, saveDir, _uiState.value.savedConfig)
             when (val after = sessionController.state.value) {
                 is GameSessionState.Active ->
