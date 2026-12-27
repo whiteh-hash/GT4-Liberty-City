@@ -1,101 +1,144 @@
 # Pipeline del motor — de la ISO local del usuario a `libgta4iv.so` (100 % local)
 
-**Rama:** `gta4-android-arm64` · **Fecha:** 28-dic-2026 · **Estado del artefacto: `libgta4iv.so` NO EXISTE (0 %).** Este documento no declara nada generado: describe la cadena verificada que lo producirá y qué material exacto exige. La regla de verdad es innegociable: no se marca «generado» hasta que exista el archivo ARM64 real y se haya verificado su compilación (§7).
+**Rama:** `gta4-android-arm64` · **Revisión 2 (28-dic-2026).** Resuelto contra el código fuente real de LibertyDroid `c069598` (clon local del commit exacto fijado por `INTEGRATION_FEASIBILITY.md`), no contra resúmenes. **Estado del artefacto: `libgta4iv.so` NO EXISTE.** La regla de verdad se mantiene: no se marca «generado» hasta que exista el ELF ARM64 y se haya verificado (§7).
 
-## 1. Fuentes verificadas (leídas, no supuestas)
+## 1. Resolución definitiva: ¿XEX base, TU8 o ambos?
 
-| Fuente | Dato que aporta |
-|---|---|
-| Jauidev/LibertyDroid (GPL-3.0) — README, `tools/build-android.sh`, `tools/fetch-deps.sh` | Motor fijado por `INTEGRATION_FEASIBILITY.md` @ `c069598`. Genera `libgta4iv.so` y `ppc_iv/`; exige ISO USA **sin actualizaciones**; `default.xex` (GTA IV) va en `private/gta4/default.xex`; Title ID `545407F2`, Media ID `6AC07221`, versión del XEX 5; EFLC: Media ID `06759F9C`, versión 10 → `libgta4.so` |
-| hedge-dev/XenonRecomp — README | Convierte el ejecutable Xbox 360 (XEX2) en C++ recompilable; soporta XEXP; análisis de límites de función (`.pdata` + XenonAnalyse) y jump tables; ARM64 vía SIMD Everywhere; **no trae runtime** («Making the game work is your responsibility»); MMIO sin implementar; excepciones no soportadas |
-| luisxl15/GTA-IV-RECOMP-XBOX-360 — `docs/SETUP.md` | Estructura del disco GTA IV X360 extraído: `default.xex` + `common.rpf` + `xbox360.rpf` + `audio.rpf` + directorios `common/` y `xbox360/` (~6,5 GB); disco XGD2 |
-| OZORDI/LibertyRecomp — `docs/INSTALLATION_ARCHITECTURE.md` | Valida XEX2 + Title ID `545407F2`; TU = paquete STFS con `default.xexp`; staging extrae los tres RPF; clave AES RPF de 32 bytes (GTA IV) para TOCs cifrados RPF2 — ya viene con el runtime, el usuario NO la aporta |
-| vaduur/LibertyRecompAndroid — `docs/android/INSTALL.md` | Prueba de viabilidad en Android: port nativo funcionando en Adreno 6xx/7xx, Android 10+, ~15 GB libres; inputs del usuario: ISO + TU |
-| sp00nznet/360tools (MIT) | `extract_iso.py` (XDVDFS XGD1/XGD2), `extract_stfs.py`, `xex_info.py`, `extract_pe.py` — herramientas de extracción/inspección ejecutadas localmente |
+**Respuesta cerrada con file:line del motor:**
 
-## 2. Cadena real de generación (qué produce cada etapa)
+| Flujo | Material exigido | Evidencia (LibertyDroid `c069598`) |
+|---|---|---|
+| **COMPILAR** `libgta4iv.so` (codegen XenonRecomp) | **Solo el XEX base** (GTA IV USA retail 1.00, XEX version 5). **SIN TU8/default.xexp** | `config/gta4iv.toml:1` «…XEX version 5, **no TU**»; `[main] file_path = "../private/gta4/default.xex"` **sin** `patch_file_path` (`:2-5`); `tools/recompile-iv.bat:7` ejecuta XenonRecomp con esa config |
+| **INSTALAR/EJECUTAR** (staging en dispositivo) | XEX base retail 1.00 **+ TU v8 obligatorio** (`default.xexp` hermano o paquete STFS con él) | `gta4_installer.cpp:958` «The supported retail 1.00 source requires the GTA IV v8 title update»; `:874-877` «The required sibling default.xexp is missing»; `ValidatePatch` `:330-358` |
 
-```
-ISO USA GTA IV (XGD2, propiedad del usuario, LOCAL)
-   │  extract_iso.py / extract-xiso          <- PC del usuario, sin red
-   ▼
-default.xex  (v5 - Title 545407F2 - Media 6AC07221)
-   │  LibertyDroid: copiar a private/gta4/default.xex
-   ▼
-XenonRecomp + ReXGlue codegen -> ppc_iv/ (C++ recompilado del PPC64 Xenon)
-   │  tools/fetch-deps.sh  (descarga SOLO dependencias open-source en commits clavados)
-   ▼
-Android NDK r27.2 + CMake  (arm64-v8a, alineación 16 KB)
-   │  bash tools/build-android.sh iv gta4app
-   ▼
-libgta4iv.so  (código recompilado + runtime: Vulkan/XMA/RAGE-VFS/HLE del kernel 360)
-   ▼
-APK del launcher (com.aistudio.libertyiv.qvxrmk) -> libgta4bridge.so hace dlopen("libgta4iv.so")
-y resuelve los 7 símbolos JNIEXPORT (bridge/gta4_bridge.h, ABI v1, máscara 0x7F)
-```
+El TU no invalida la extracción del disco: es un **material adicional** que el instalador del motor exige para completar el staging.
 
-Punto clave: **el único material del juego que toca la compilación es `default.xex`** (unos MB). Los ~6,6 GB de datos (`common.rpf`, `xbox360.rpf`, `audio.rpf`, `common/`, `xbox360/`) se usan SOLO en tiempo de ejecución, sobre el dispositivo, y nunca salen del usuario.
+## 2. Cadena de validación EXACTA del motor (replicada por nuestro verificador)
+
+El instalador del motor no acepta «un XEX parecido»: aplica esta cadena en orden exacto
+(`gta4_source_inspector.cpp:443-506`, `gta4_installer.cpp:252-358`; structs de
+`third_party/rexglue/include/rex/system/util/xex2_info.h`):
+
+1. Magic `XEX2` y cabecera acotada (`ParseGameXex:271-290`); tabla de headers opcionales de **8 bytes** (clave + valor/offset) — `xex2_header:542-551`.
+2. `module_flags == XEX_MODULE_TITLE (0x1)` (`:456`).
+3. `title_id == 0x545407F2` (`:459`).
+4. `media_id == 0x6AC07221` (`:463`).
+5. `region == 0x000000FF` **exacta** (NTSC-U; un dump region-free es rechazado) (`:468`, `xex2_info.h:108`).
+6. `xex_version == 0x00000005` y `base_version == 0x00000005` (retail 1.00; formato major:4|minor:4|build:16|qfe:8 → «0.0.0.5») (`:474-475`).
+7. `SHA-1(firma RSA 0x100) == 192b3f567c59360c6ce211820d776f6b25251a89` (`:481-484`, pin `:49-52`).
+8. `XXH3-64(archivo completo) == 2823947441600373906` (`InspectGameXex:499`, pin `:46`).
+9. Para el TU (`ValidatePatch:330-358`): flags `0x10|0x40` + delta descriptor; `target == 0x00000805` («0.0.8.5» = v8); `source == 5`; **SHA-256 completo del XEXP == `480aee5e…48fd3`** (`:345-348`); `SHA-1(firma RSA del base) == digest_source` del delta (`:350-357`).
+10. Vía rápida: un staging cuyo `default.xex` ya está a versión objetivo con `SHA-256 == 8268fdc9…1ff21` pasa sin XEXP (`ValidateInstalledPair:865-867`).
+
+`scripts/engine/xex_inspect.py` replica esta cadena 1:1 (parseo estructural, no búsqueda de bytes) y `verify_game_files.py` la aplica a la carpeta.
 
 ## 3. Requisitos exactos, por fase
 
-### 3a. COMPILAR el motor (PC del usuario: Linux, NDK r27.2, ~30 GB libres para el entorno)
+### 3a. COMPILAR el motor (produce `libgta4iv.so`)
 
-| # | Requisito | ¿Red? | Verificación |
-|---|---|---|---|
-| C-1 | `default.xex` de la ISO USA original (v5, Title `545407F2`, Media `6AC07221`) | NO | `python3 scripts/engine/verify_game_files.py --game-dir <tu carpeta>` |
-| C-2 | Repo LibertyDroid clonado localmente | Sí (código, no juego) | `git clone` del repo GPL |
-| C-3 | `default.xex` copiado a `private/gta4/default.xex` | NO | ruta existe |
-| C-4 | `bash tools/fetch-deps.sh` (dependencias open-source clavadas + parches) | Sí (solo código) | script termina sin error |
-| C-5 | `bash tools/build-android.sh iv gta4app` | NO | produce `libgta4iv.so` (arm64-v8a) — **sin artefacto no se declara nada** |
+Entorno (README.md:171-187): **Windows + Git Bash + Python 3 + Node.js**; Android SDK (build-tools 36.0.0, plataforma 34, CMake 3.31.6) y **NDK 27.2.12479018** (`tools/build-android.sh:9`); JDK y VS Build Tools 2022.
 
-### 3b. EJECUTAR en el dispositivo (Samsung Galaxy S20 FE 5G SM-G781U, Adreno 650)
-
-| # | Requisito | Destino exacto |
+| # | Paso | Comando real |
 |---|---|---|
-| R-1 | `default.xex` | `Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/default.xex` |
-| R-2 | `common.rpf` | `.../files/gta4/common.rpf` |
-| R-3 | `xbox360.rpf` | `.../files/gta4/xbox360.rpf` |
-| R-4 | `audio.rpf` | `.../files/gta4/audio.rpf` |
-| R-5 | directorio `common/` | `.../files/gta4/common/` |
-| R-6 | directorio `xbox360/` | `.../files/gta4/xbox360/` |
-| R-7 | Espacio libre | ~6,6 GB de datos del juego (LibertyDroid) + espacio del APK |
-| R-8 | Android 10+ (minSdk del motor 29) | S20 FE cumple |
+| C-1 | Clonar LibertyDroid y dependencias clavadas | `git clone https://github.com/Jauidev/LibertyDroid` + `bash tools/fetch-deps.sh` (xenia-canary `e6cd2e4`, XenonRecomp `ddd128b`, simde, volk, zstd, etc. con parches) |
+| C-2 | Turnip | Descargar de AdrenoToolsDrivers → `third_party/turnip/v26.0.0-R8/` |
+| C-3 | LibertyRecompLib | Copiar de LibertyRecompAndroid a `third_party/rexglue/` + cachés de shaders con `tools/gta4_shader_override_compiler.py` |
+| C-4 | XEX base | Extraer `default.xex` de la ISO USA → `private/gta4/default.xex` (validar antes con `xex_inspect.py`) |
+| C-5 | Codegen | `build-xenonrecomp.bat` + `tools\recompile-iv.bat` (→ `ppc_iv/`) |
+| C-6 | Build ARM64 | `bash tools/build-android.sh iv gta4app` (árbol `build/arm64-iv`, `GTA4_IV=ON`, API 29) |
+| C-7 | Artefacto | `tools/build-apk.sh` → strip de `build/arm64-iv/libgta4.so` (target CMake `gta4app`, `OUTPUT_NAME gta4`) → **`lib/arm64-v8a/libgta4iv.so`** (`build-apk.sh:54`) |
 
-Opcional (EFLC, «Episodes from Liberty City»): ISO propia → `libgta4.so` (Media `06759F9C`, XEX v10); el bridge la selecciona con `gta4b_set_game_lib_name("libgta4.so")`.
+Limitación real detectada: el repo público NO define `GTA4_RPF_AES_KEY_SOURCE`
+(`#error` en `gta4_installer.cpp:37-39`): la configuración del build exige aportar la ruta al
+archivo de clave RPF AES de 32 bytes (y/o `resources/aes_key.bin` en runtime). Se aporta
+localmente; nunca se sube al repositorio.
+
+### 3b. INSTALAR/EJECUTAR en el dispositivo (Galaxy S20 FE 5G SM-G781U, Adreno 650)
+
+**Fuente (tu extracción del disco — la carpeta actual, sin re-extraer):**
+
+| # | Elemento | Papel en el motor |
+|---|---|---|
+| R-1 | `default.xex` | Exactamente uno en la raíz (`gta4_installer.cpp:611-613`); retail 1.00 validado por digest |
+| R-2 | `common.rpf` | Extraído por el motor → `common/` (`gta4_rpf_extractor.cpp:565`) |
+| R-3 | `xbox360.rpf` | Extraído → `xbox360/` (`:566`) |
+| R-4 | `audio.rpf` | Extraído → `audio/` (`:567`); faltante = error «The GTA IV source is missing …» (`:573-575`) |
+| R-5 | `common/` | Directorios sueltos del GDFX, copiados por `CopyTree` (`:1044`) |
+| R-6 | `xbox360/` | ídem |
+
+**Adicional (fuera del disco, exigido por el instalador):** TU v8 = `default.xexp`
+(crudo o dentro del paquete STFS; el payload del paquete pasa a `update/` — `:1057-1066`).
+El motor extrae los RPF con su clave AES integrada, escribe `aes_key.bin` (`:1078`) y el
+manifiesto `.install-manifest` (`WriteManifest:731-766`). La VFS del runtime resuelve las
+rutas guest (`game:\common.rpf`, `d:\…`) sobre lo extraído (`runtime/kernel/io/nt_file.cpp:5`).
+
+**Destino en el dispositivo:** `GTA4_GAME_DIR` = `Android/data/com.aistudio.libertyiv.qvxrmk/files/gta4/`
+(`LauncherViewModel.kt:92-94`) + `save_gta4/` para saves (ya cableado en el launcher).
 
 ### 3c. Lo que NUNCA se pide ni se sube
 
-- La ISO completa, `default.xex`, los `.rpf`, saves o cualquier dato del juego: **no se suben a GitHub, Google Drive ni a ningún servicio**. El repositorio solo contiene código, scripts y documentos (`INTEGRATION_FEASIBILITY.md` §5 ya lo fija: «aportada legalmente por el usuario; nunca se sube al repositorio»).
-- La clave AES RPF de 32 bytes la incorpora el propio runtime (LibertyRecomp/LibertyDroid la «bundled»); el usuario no la aporta.
+ISO, `default.xex`, `default.xexp`, RPFs, clave AES, saves: todo permanece en tu
+almacenamiento local. El repositorio solo recibe código, scripts y documentos.
 
 ## 4. ¿ISO completa o carpeta extraída?
 
-Basta la **carpeta extraída** si conserva la estructura GDFX íntegra (los 6 elementos de R-1..R-6). Herramientas de extracción locales: `extract_iso.py` (360tools, MIT) o `extract-xiso`; el disco GTA IV USA es XGD2. Si la carpeta actual no tiene los tres `.rpf`, la extracción fue parcial: re-extraer desde la ISO. La ISO completa también sirve (los instaladores de los ports la aceptan), pero no es obligatoria.
+Ambas aceptadas por el motor (`MountSource`: ISO GDFX, carpeta host o STFS/SVOD —
+`gta4_source_inspector.cpp:115-185`). **Tu carpeta de seis elementos es una fuente válida;
+no hace falta re-extraer.** Herramienta local de extracción si hiciera falta:
+`extract_iso.py` (360tools, MIT; XGD2 soportado).
 
-## 5. Riesgos verificados (no inventados)
+## 5. Herramientas de verificación local (este repo)
 
-1. **Versión del disco**: el motor exige el XEX base v5 (ISO original USA, «sin actualizaciones»). Un disco «Classics»/reimpresión o un XEX ya actualizado puede no validar. Comprobable con `xex_info.py` (360tools) antes de empezar.
-2. **Extracción parcial**: carpetas generadas por conversores GOD/SVOD pueden omitir archivos; el verificador de `scripts/engine/` lo detecta.
-3. **XenonRecomp genérico ≠ port terminado**: por sí solo emite C++ sin runtime; para GTA IV el runtime ya existe en LibertyDroid (GPL-3.0). No se rehará ese trabajo: se usa el motor fijado y no negociable.
-4. **Compile-time**: `ppc_iv/` puede ser grande (cientos de MB de C++); la compilación es larga pero lineal y sin intervención.
+```bash
+# Inspección estructural profunda de un XEX/XEXP (Title, Media, versiones, región,
+# firma RSA, secciones, cifrado; empareja el TU con --base):
+python3 scripts/engine/xex_inspect.py  <default.xex>
+python3 scripts/engine/xex_inspect.py  <default.xexp> --base <default.xex>
+python3 scripts/engine/xex_inspect.py  --selftest     # 13 casos de la cadena del motor
 
-## 6. Qué está listo en ESTE repo y qué falta
+# Carpeta completa: seis elementos + XEX + TU + tamaños + veredicto:
+python3 scripts/engine/verify_game_files.py --game-dir <carpeta>
+```
 
-| Componente | Estado |
-|---|---|
-| Launcher (diseño no negociable, intacto) | Compilable en CI, tests Robolectric |
-| `libgta4bridge.so` (ABI v1, dlopen + dlsym, switches calientes, telemetría, shutdown C-4) | Implementado + host contract tests; compilable SIN ISO |
-| `GameContentValidator` (inspección honesta de `GTA4_GAME_DIR`) | Implementado (marca presencia de `default.xex`, no suficiencia) |
-| Verificador local de la carpeta del juego (`scripts/engine/verify_game_files.py`) | Añadido en este commit |
-| `libgta4iv.so` | **NO EXISTE** — requiere C-1..C-5 en la máquina del usuario |
-| Validación en dispositivo (gate de arranque real, ENG-01..05, 60 FPS) | **PENDIENTE DE VALIDACIÓN** (exige hardware + material del usuario) |
+Códigos de salida: `0` válido/aceptado, `2` inválido o incompleto — **un XEX inválido nunca
+es una inspección exitosa**. Sin el módulo `xxhash`, el estado es
+`supported-pending-digest` (los metadatos pasan; el digest completo lo aplica el motor
+igualmente). Resultados reales de la sesión (fixture sintético): selftest 13/13 OK;
+carpeta completa con XEX sintético → `wrong-signature` exit 2 (correcto: no es el retail
+real); carpeta incompleta → exit 2; XEX con magic corrupto → `corrupt-image` exit 2;
+XEXP de prueba con pin real → rechazado con el mensaje exacto del motor. Cross-check con
+`xex_info.py` de 360tools (implementación independiente): concordancia total en flags,
+header count, security offset e image size.
+
+## 6. Limitaciones encontradas (reales, no inventadas)
+
+1. **Clave RPF AES no definida en el repo público** (`GTA4_RPF_AES_KEY_SOURCE`): el build exige aportarla localmente; el runtime además busca `resources/aes_key.bin`.
+2. **Build Windows-céntrico**: scripts `.bat`, `py -3`, Node.js y Git Bash (README:173); `build-android.sh` corre en Git Bash sobre Windows (`LOCALAPPDATA`, `tools/build-android.sh:8`). Linux no está cubierto por los scripts oficiales.
+3. **Región exacta 0x000000FF**: dumps region-free/multi-región se rechazan aunque el juego sea USA.
+4. **Digest completo XXH3**: exige `xxhash` en nuestro verificador; el motor lo aplica siempre (pin `:46`).
+5. **TU v8 obligatorio para instalar**: sin `default.xexp` válido el staging no completa (`:958`); el TU es material que el usuario debe conservar localmente (no está en el disco).
+6. **Integración C-5**: el gate de arranque del launcher exige que `GTA4_GAME_DIR` satisfaga `VerifyInstall`/`IsInstallReady` (`gta4_installer.cpp:890-920`) — el staging (extracción RPF + TU + manifiesto) debe ejecutarse por la vía del motor o replicarse; no se finge estado.
 
 ## 7. Puerta de certificación para «libgta4iv.so generado»
 
-Solo se marcará como generado cuando TODAS estas condiciones se verifiquen con evidencia:
+Solo se marca como generado cuando TODAS estas condiciones tengan evidencia:
 
-1. El archivo existe en la salida de `tools/build-android.sh iv gta4app` con tamaño > 0.
+1. `tools/build-android.sh iv gta4app` produce `build/arm64-iv/libgta4.so` (>0 bytes) y `build-apk.sh` genera `lib/arm64-v8a/libgta4iv.so`.
 2. `file libgta4iv.so` → «ELF 64-bit LSB shared object, ARM aarch64».
-3. `readelf`/`nm` muestra los 7 símbolos `Java_..._native*` (o los JNIEXPORT del motor).
+3. Los símbolos JNIEXPORT del motor presentes (`nm`/`readelf`).
 4. En dispositivo: handshake del bridge ABI v1 con `symbols_found_mask = 0x7F` y `game_lib_loaded = 1`.
-5. Arranque real del juego en el S20 FE con telemetría del motor activa (etapa C-5, checklist de la especificación).
+5. Arranque real en el S20 FE con telemetría del motor activa (etapa C-5 de `INTEGRATION_PLAN.md`).
+
+Precondición ya automatizable: `xex_inspect.py` sobre tu `default.xex` debe terminar en
+«supported» (todos los pines del §2) antes de gastar horas de codegen/build.
+
+## 8. Estado
+
+| Componente | Estado |
+|---|---|
+| Launcher (diseño no negociable, intacto) | Compilable en CI, tests Robolectric; sin cambios en `main` |
+| `libgta4bridge.so` (ABI v1) | Implementado + host contract tests; compilable SIN ISO |
+| Verificador local (`verify_game_files.py` + `xex_inspect.py`) | Implementado, selftest 13/13, cross-check 360tools OK |
+| Resolución XEX base vs TU8 | **CERRADA** (§1, con file:line) |
+| `libgta4iv.so` | **NO EXISTE** — requiere C-1..C-7 en la máquina del usuario |
+| Validación en dispositivo (ENG-01..05, 60 FPS) | **PENDIENTE DE VALIDACIÓN** (hardware + material del usuario) |
