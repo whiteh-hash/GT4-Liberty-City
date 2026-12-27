@@ -4,16 +4,11 @@
 
 ### An independent Android porting project for Grand Theft Auto IV
 
-[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
-[![Architecture](https://img.shields.io/badge/target-ARM64-informational?style=flat-square)](#technical-direction)
-[![Graphics](https://img.shields.io/badge/graphics-Vulkan-AC162C?style=flat-square)](https://www.vulkan.org/)
-[![Status](https://img.shields.io/badge/status-in%20development-orange?style=flat-square)](#project-status)
+![Android](docs/assets/android-platform.svg) ![ARM64](docs/assets/arm64-architecture.svg) ![Vulkan](docs/assets/vulkan-graphics.svg) ![Development status](docs/assets/project-status.svg)
 
 </div>
 
-<p align="center">
-  <img src="https://gtwfilesie.grandtheftwiki.com/GTAIV-Boxart.jpg" alt="Grand Theft Auto IV official box artwork" width="260"/>
-</p>
+<p align="center"><em>Project identity and visual references are maintained as repository assets; the README does not depend on third-party image hosts.</em></p>
 
 <p align="center"><em>Bringing Liberty City to Android through a native ARM64 porting effort.</em></p>
 
@@ -70,7 +65,7 @@ Lower-tier devices will require measured, quality-conscious profiles for memory 
 
 ## Repository layout
 
-The repository is organized around the Android application, native integration work, technical documentation, and validation assets. See the source tree for the current authoritative layout; directories and milestones may change as integration progresses.
+The repository is organized around the Android application, native integration work, technical documentation, and validation assets. Visual reference artwork is stored under `docs/assets/` so the project presentation does not rely on external image hosts.
 
 ## Requirements and game data
 
@@ -94,7 +89,7 @@ Do not merge experimental integration work into the default branch without revie
 
 ## Legal notice and attribution
 
-*Grand Theft Auto IV*, its characters, artwork, trademarks, and related intellectual property are owned by **Rockstar Games / Take-Two Interactive** and their respective rights holders. The game artwork shown above is used for project identification only and remains the property of its copyright holder.
+*Grand Theft Auto IV*, its characters, artwork, trademarks, and related intellectual property are owned by **Rockstar Games / Take-Two Interactive** and their respective rights holders. Any franchise-related visual references remain the property of their respective copyright holders.
 
 **Liberty IV is an unofficial, independent community project. It is not affiliated with, endorsed by, sponsored by, or connected to Rockstar Games or Take-Two Interactive.** This repository does not claim ownership of the Grand Theft Auto franchise and does not distribute the original game.
 
