@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppScreen
 import com.example.data.model.EngineConfig
+import com.example.data.engine.MotorSaveRepository
 import com.example.ui.components.LibertyDialog
 import com.example.ui.game.GameHostScreen
 import com.example.ui.screens.AboutScreen
@@ -224,8 +225,15 @@ private fun LibertyLauncherApp(
                 )
 
                 AppScreen.DATA_MANAGER -> DataManagerScreen(
-                    saves = state.saveSlots,
-                    selectedSave = state.selectedSave,
+                    // Solo ranuras del launcher: el gestor opera JSON privado con
+                    // hash/backup; los saves REALES del motor se administran desde
+                    // el propio juego (C-3f añadirá backups reales de motor).
+                    saves = state.saveSlots.filter {
+                        it.source != MotorSaveRepository.SOURCE_TAG
+                    },
+                    selectedSave = state.selectedSave?.takeIf {
+                        it.source != MotorSaveRepository.SOURCE_TAG
+                    },
                     backups = state.backups,
                     onSelectSave = viewModel::selectSave,
                     onCreateSnapshot = viewModel::createSnapshotSave,

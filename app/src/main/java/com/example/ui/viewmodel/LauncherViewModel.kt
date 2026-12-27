@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.engine.DeviceCapabilities
 import com.example.data.engine.DeviceInfo
+import com.example.data.engine.MotorSaveRepository
 import com.example.data.engine.RealTelemetryMonitor
 import com.example.data.model.AppScreen
 import com.example.data.model.AuditEvent
@@ -80,6 +81,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val configRepo = ConfigRepository(context.filesDir)
     private val presetRepo = TouchPresetRepository(context.filesDir)
     private val saveRepo = SaveManagerRepository(context.filesDir)
+    /** Saves REALES del motor (save_gta4): solo lectura, formato XCONTENT_DATA. */
+    private val motorSaveRepo = MotorSaveRepository(File(context.filesDir, "save_gta4"))
     private val capabilities = DeviceCapabilities(context)
     val telemetry = RealTelemetryMonitor(context)
 
@@ -114,7 +117,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             val cfgLoad = configRepo.load()
             val presetLoad = presetRepo.load()
-            val saves = saveRepo.listSaves()
+            val saves = listContinueSaves()
             val backups = saveRepo.listBackups()
             val displayModes = capabilities.querySupportedDisplayModes()
             val deviceInfo = capabilities.queryDeviceInfo()
@@ -430,9 +433,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- Saves & Backups ----
     fun selectSave(slotId: String) = _uiState.update { it.copy(selectedSaveId = slotId) }
 
+    /**
+     * Ranuras para «Continuar Partida»: las del launcher (JSON privado) más las
+     * REALES del motor leídas de save_gta4 (R12), con origen marcado y sin
+     * inventar campos que el formato no trae.
+     */
+    private fun listContinueSaves(): List<SaveSlot> =
+        saveRepo.listSaves() + motorSaveRepo.list().map { record ->
+            with(MotorSaveRepository.Companion) { record.toLauncherSlot() }
+        }
+
     fun refreshSavesAndBackups() {
         viewModelScope.launch(Dispatchers.IO) {
-            val saves = saveRepo.listSaves()
+            val saves = listContinueSaves()
             val backups = saveRepo.listBackups()
             _uiState.update {
                 it.copy(
@@ -507,44 +520,54 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      */
     fun bootSelectedSave(slot: SaveSlot) {
         viewModelScope.launch(Dispatchers.IO) {
-            saveRepo.verifyAndLoad(slot).onSuccess { verified ->
-                appendAudit("PARTIDAS", "Verificada para arranque: ${verified.title}")
-                _uiState.update { it.copy(selectedSaveId = verified.id) }
-                val before = sessionController.state.value
-                if (before is GameSessionState.Terminated ||
-                    before is GameSessionState.Failed ||
-                    before is GameSessionState.Blocked
-                ) {
-                    sessionController.prepare()
-                }
-                if (!sessionController.canBoot) {
-                    val reason = when (val s = sessionController.state.value) {
-                        is GameSessionState.Ready ->
-                            s.blockedReason ?: "El motor no está disponible en este build (etapa C-5)."
-                        is GameSessionState.Blocked -> s.reason
-                        is GameSessionState.Failed -> s.reason
-                        else -> "El motor no está disponible en este build (etapa C-5)."
+            if (slot.source != MotorSaveRepository.SOURCE_TAG) {
+                val outcome = saveRepo.verifyAndLoad(slot)
+                val verified = outcome.getOrNull()
+                if (verified == null) {
+                    _uiState.update {
+                        it.copy(toastMessage = outcome.exceptionOrNull()?.message ?: "Error al cargar")
                     }
-                    _uiState.update { it.copy(toastMessage = reason) }
                     return@launch
                 }
-                // GTA4_SAVE_DIR del launcher (padre = directorio de switches calientes)
-                // y GTA4_GAME_DIR con los materiales del juego (C-5 los puebla).
-                val saveDir = File(context.filesDir, "save_gta4").apply { mkdirs() }
-                val gameDir = File(
-                    context.getExternalFilesDir(null) ?: File(context.filesDir, "external"),
-                    "gta4",
-                )
-                sessionController.launch(gameDir, saveDir, _uiState.value.savedConfig)
-                when (val after = sessionController.state.value) {
-                    is GameSessionState.Active ->
-                        _uiState.update { it.copy(currentScreen = AppScreen.GAME) }
-                    is GameSessionState.Failed ->
-                        _uiState.update { it.copy(toastMessage = after.reason) }
-                    else -> Unit
+                appendAudit("PARTIDAS", "Verificada para arranque: ${verified.title}")
+                _uiState.update { it.copy(selectedSaveId = verified.id) }
+            } else {
+                // Save real del motor: ya está en su formato nativo; el arranque
+                // usa GTA4_SAVE_DIR tal cual (el juego enumera los saves al inicio).
+                appendAudit("PARTIDAS", "Save real del motor seleccionado: ${slot.fileName}")
+            }
+            val before = sessionController.state.value
+            if (before is GameSessionState.Terminated ||
+                before is GameSessionState.Failed ||
+                before is GameSessionState.Blocked
+            ) {
+                sessionController.prepare()
+            }
+            if (!sessionController.canBoot) {
+                val reason = when (val s = sessionController.state.value) {
+                    is GameSessionState.Ready ->
+                        s.blockedReason ?: "El motor no está disponible en este build (etapa C-5)."
+                    is GameSessionState.Blocked -> s.reason
+                    is GameSessionState.Failed -> s.reason
+                    else -> "El motor no está disponible en este build (etapa C-5)."
                 }
-            }.onFailure { err ->
-                _uiState.update { it.copy(toastMessage = err.message ?: "Error al cargar") }
+                _uiState.update { it.copy(toastMessage = reason) }
+                return@launch
+            }
+            // GTA4_SAVE_DIR del launcher (padre = directorio de switches calientes)
+            // y GTA4_GAME_DIR con los materiales del juego (C-5 los puebla).
+            val saveDir = File(context.filesDir, "save_gta4").apply { mkdirs() }
+            val gameDir = File(
+                context.getExternalFilesDir(null) ?: File(context.filesDir, "external"),
+                "gta4",
+            )
+            sessionController.launch(gameDir, saveDir, _uiState.value.savedConfig)
+            when (val after = sessionController.state.value) {
+                is GameSessionState.Active ->
+                    _uiState.update { it.copy(currentScreen = AppScreen.GAME) }
+                is GameSessionState.Failed ->
+                    _uiState.update { it.copy(toastMessage = after.reason) }
+                else -> Unit
             }
         }
     }
