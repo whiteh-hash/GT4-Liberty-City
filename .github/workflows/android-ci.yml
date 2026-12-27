@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches:
+      - main
       - cleanup/liberty-launcher-core
       - gta4-android-arm64
 
