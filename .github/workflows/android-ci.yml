@@ -4,7 +4,9 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [cleanup/liberty-launcher-core]
+    branches:
+      - cleanup/liberty-launcher-core
+      - gta4-android-arm64
 
 permissions:
   contents: read
@@ -33,6 +35,17 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+
+      # The engine bridge (bridge/CMakeLists.txt) builds as part of assembleDebug.
+      # NDK 27.2 matches the engine's own toolchain (INTEGRATION_FEASIBILITY.md R9).
+      - name: Install NDK and CMake for the engine bridge
+        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
+
+      # Bridge ABI v1 contract in host: the REAL bridge code (dlopen/dlsym,
+      # validation, switch files, stats window) against a TEST library — NOT the
+      # real engine (on-device validation stays PENDIENTE DE VALIDACIÓN).
+      - name: Run bridge host contract tests
+        run: bash bridge/tests/run_host_tests.sh
 
       - name: Run unit tests and assemble debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --stacktrace

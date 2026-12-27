@@ -9,10 +9,30 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.libertyiv.qvxrmk"
+    // minSdk stays 24 (user decision, C-1): no API above 24 is required by the
+    // launcher itself, and the engine's real load floor (26, direct AAudio link in
+    // runtime/apu/output.cpp:9) is enforced at runtime by Gta4Engine, not by
+    // excluding devices from installation. See IMPLEMENTATION_REPORT.md (C-1).
     minSdk = 24
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
+
+    // The engine ships arm64-v8a exclusively (INTEGRATION_FEASIBILITY.md R9).
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
+  }
+
+  // Same major toolchain the engine builds with (android/ builds with NDK 27.2).
+  ndkVersion = "27.2.12479018"
+
+  // Bridge ABI v1 (bridge/CMakeLists.txt): compiles without the engine .so, which
+  // is resolved at runtime with dlopen, so CI can build and test without the ISO.
+  externalNativeBuild {
+    cmake {
+      path = file("../../bridge/CMakeLists.txt")
+    }
   }
 
   // Preserve signing configuration and keystore conventions until a distribution

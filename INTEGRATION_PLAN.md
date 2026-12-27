@@ -39,24 +39,28 @@ Comunicación **bidireccional**:
 | `GameHost.kt` | `com.example.ui.game` | `AndroidView(SurfaceView)`, ciclo de vida, overlay táctil con presets |
 | Tests | `app/src/test/java/com/example/engine/` | `BridgeContractTest`, `OptionsMappingTest`, `XContentParserTest` |
 
-## 3. Contrato del bridge — ABI v1 (tipado y versionado)
+## 3. Contrato del bridge — ABI v1 (tipado y versionado, IMPLEMENTADO en C-1)
 
-**Versionado:** `BRIDGE_ABI_VERSION = 1` constante en C++ y Kotlin; el handshake lo verifica antes de cualquier otra llamada; discrepancia = error explícito en UI (nunca silencioso). Se mantienen `EngineConfig.schemaVersion` (v1) y el esquema versionado de presets ya existentes.
+**Versionado:** `BRIDGE_ABI_VERSION = 1` constante en C++ (`bridge/gta4_bridge.h`) y Kotlin (`EngineAbi.kt`); el handshake lo verifica antes de cualquier otra llamada; discrepancia = error explícito en UI (nunca silencioso). Los layouts están congelados con `static_assert` (handshake 64 bytes, frame stats 48 bytes). Se mantienen `EngineConfig.schemaVersion` (v1) y el esquema versionado de presets ya existentes.
 
-**Códigos de error tipados:** `GTA4B_OK`, `GTA4B_ERR_ABI`, `GTA4B_ERR_NOT_LOADED`, `GTA4B_ERR_INVALID`, `GTA4B_ERR_IO`, `GTA4B_ERR_ENGINE`. Toda llamada queda registrada en el audit log existente (`AuditEvent`).
+**Códigos de error tipados:** `OK(0)`, `ABI(1)`, `NOT_LOADED(2)`, `INVALID(3)`, `IO(4)`, `ENGINE(5)`. Texto legible por hilo en `gta4b_last_error`. Llamadas relevantes quedan en el audit log existente (`AuditEvent`, sink `Gta4Engine.auditSink`).
 
-| Función (`extern "C"`) | Firma resumida | Semántica real | Verificación del resultado |
+Desviaciones respecto a la tabla original de C-0 (todas documentadas): `handshake` reporta máscara de símbolos encontrados (más verificable que `engineBuild`, que el motor no exporta); `FrameStats` pierde `swapCount` (el motor no lo expone por JNI: se obtendrá de `nativeStatus` textual en C-3) y gana `sample_count`/`timestamp_ms`; se añaden `gta4b_set_game_lib_name` (EFLC futuro), `gta4b_status` y `gta4b_last_error` a la ABI pública.
+
+| Función (`extern "C"`) | Firma implementada | Semántica real | Prueba (host, `bridge/tests/`) |
 |---|---|---|---|
-| `gta4b_abi_version` | `uint32_t (void)` | versión de ABI | igualdad estricta con Kotlin |
-| `gta4b_handshake` | `int (HandshakeInfo* out)` | `{abi, engineBuild[32], gameLibLoaded, gameLibName[32]}` | cadena + `nativeStatus()` coherente |
-| `gta4b_start` | `int (const char* gameDir, const char* saveDir, const char* optionsKv[], int count)` | `setenv` + hilo guest (`Gta4Main`, stack 64 MB) | `nativeStatus()` describe kernel montado; código 0/err |
-| `gta4b_set_option` | `int (const char* key, const char* value)` | aplica por tabla §4: env / switch caliente / cvar | lectura de vuelta del archivo o del cvar + efecto medible |
-| `gta4b_get_frame_stats` | `int (FrameStats* out)` | `{fps, avgMs, worstMs, p50, p95, p99, swapCount, timestampMs}` desde `nativeFrameCounter` + swap count | unidades ms; coherencia con contador de sistema |
-| `gta4b_set_pad` | `void (uint16_t buttons, uint8_t lt, rt, int16_t lx, ly, rx, ry)` | estado XInput → `os::touch_pad::Set` (`android_app.cpp:189-203`) | eco en logs/estado; acción en juego (dispositivo) |
-| `gta4b_set_surface` | `void (jobject surface)` | presentador Vulkan sobre `ANativeWindow` | swapchain creado: stats fluyen + log del renderer |
-| `gta4b_set_focus` / `gta4b_set_background` | `void (bool)` | pausa por foco / congelación segura | menú de pausa visible al perder foco; reanudación limpia |
-| `gta4b_shutdown` | `int (int reason)` | secuencia C-4 (B4) | salida sin tombstone; reentrada limpia; saves intactos |
-| `gta4b_last_error` | `int (char* buf, size_t n)` | último error legible (crash.txt, estado) | superficie de errores en UI |
+| `gta4b_abi_version` | `uint32_t (void)` | versión de ABI | `gta4b_abi_version == 1` |
+| `gta4b_set_game_lib_name` | `void (const char*)` | selecciona `libgta4iv.so`/`libgta4.so` | handshake con nombre pedido |
+| `gta4b_handshake` | `int (Gta4bHandshakeInfo*)` | dlopen + dlsym de los 7 símbolos; probe honesto (`game_lib_loaded=0` si falta) | OK con librería de prueba; NOT_LOADED sin ella; INVALID con NULL |
+| `gta4b_start` | `int (game_dir, save_dir, options_kv[], count)` | une opciones `NAME=value` con espacios y llama `nativeStart` (android_app.cpp:128-141) | 8 casos de validación + reenvío fiel con `=` dentro del valor |
+| `gta4b_set_option` | `int (key, value)` | escribe switch caliente (tmp+fsync+rename) junto al save dir; valida contra el parser del motor y los límites nativos | 12 casos; archivos verificados; `frame_limit` 45/20 rechazados |
+| `gta4b_get_frame_stats` | `int (Gta4bFrameStats*)` | ventana de 240 muestras sobre `nativeFrameCounter` con percentiles | math exacta (avg/p50/worst) + tope de ventana |
+| `gta4b_set_pad` | `void (u16 buttons, u8 lt, rt, i16 lx, ly, rx, ry)` | reenvío a `nativeSetPad` (android_app.cpp:189-203) | anchos de tipo intactos (0xFFFF, ±32768..32767, 0..255) |
+| `gta4b_set_surface` | `void (void* surface)` | reenvío a `nativeSetSurface`; NULL desacopla | NULL + puntero reenviado sin cambio |
+| `gta4b_set_focus` / `gta4b_set_background` | `void (u8)` | reenvío al motor (START por pérdida de foco; congelación) | flags grabados en la librería de prueba |
+| `gta4b_shutdown` | `int (u32 reason)` | parte real disponible: congelar + desacoplar; devuelve `ENGINE` hasta C-4 (nunca finge éxito) | reason fuera de rango, secuencia parcial verificada |
+| `gta4b_status` | `int (char*, size_t)` | texto de `nativeStatus` (`os::status::Describe()`) | texto reenviado; NULL → INVALID |
+| `gta4b_last_error` | `int (char*, size_t)` | último error del hilo llamante | vacío tras éxito, texto tras fallo |
 
 ## 4. Mapeo por opción — contrato por pantalla (§9 de la spec)
 

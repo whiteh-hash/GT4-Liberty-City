@@ -74,3 +74,77 @@ Ningún ID cambia de estado en esta entrega: no se ha compilado ni ejecutado nad
 ## Próximo paso
 
 Etapa C-1: bridge nativo (`libgta4bridge.so`) + fachada Kotlin tipada + tests de contrato, compilable en CI sin material del usuario. Las decisiones abiertas del plan §6 (45 FPS, táctil, minSdk 29, materiales) condicionan detalles de C-1 y se solicitan expresamente al usuario.
+
+---
+
+# Etapa C-1 — Bridge tipado y versionado (ABI v1)
+
+**Fecha:** 28 de diciembre de 2026 · **Rama:** `gta4-android-arm64` · **Base:** `5d281ec` (C-0). `main` sin modificar; PR #1 sigue abierto y sin fusionar.
+
+## Decisiones del usuario aplicadas (de la autorización de C-1)
+
+1. **FPS**: NO se parcheó `IsSupportedLimit`. El selector ofrece exactamente los límites nativos del motor — 0 (Sin límite), 30, 40, 60, 120 (`rexglue_glue/eflc/gta4_frame_limiter.h:10-13`) — y el 45 desaparece de las opciones (`FpsLimitOption` en `EngineModels.kt`). El 45 sigue siendo el MÍNIMO DE RENDIMIENTO sostenido y así permanece dibujado como línea de referencia en `FrametimeChart.kt` (no es una opción del selector). Un `fpsLimit=45` guardado por builds anteriores cae a 60 vía `fromValue` (cubierto por prueba). Efecto documentado del cambio de enum en `cyclePrev/cycleNext` de `SettingsScreen`: misma fila, nuevos valores; diseño visual intacto.
+2. **Controles táctiles**: el overlay del launcher es la PRIMERA implementación de entrada (decisión C-1) y su lógica ya está IMPLEMENTADA y probada en JVM: `PadOverlayController` (multitáctil real con refcount por control; bits compartidos JUMP/SPRINT→A que solo se limpian con el último control que los sostiene; zona muerta radial + sensibilidad + inversión de Y al contrato del motor; deduplicación estricta de emisiones; `releaseAll` sin botones atascados) y `GamepadOverlay` (Compose, listo para engancharse), que emiten por el único canal real `Gta4Engine.setPad` → `gta4b_set_pad` → `nativeSetPad` → `os::touch_pad::Set`. Firmas verificadas hoy en código: declaración `android/src/com/gta4port/MainActivity.java:56-58`, implementación `runtime/os/android_app.cpp:173-203` (botones u16 XAMINPUT_GAMEPAD_*, triggers 0..255, sticks i16 con Y arriba), canal `os::touch_pad` (`runtime/os/touch_pad.h`; `XamInputGetState` lo reporta como pad 0). **Sin duplicados, demostrado por construcción**: el pad táctil propio del motor (`TouchControls.java` y su lógica de `GTA4_TOUCH`, MainActivity.java:731-738) es **código Java del APK del motor, no de la .so** — en la integración no se empaqueta, y el ImGui launcher se salta porque no se llama a `nativeLauncherStart` (las devoluciones de llamada nativo→Java viven SOLO en `runtime/os/launcher.cpp:639-656`; verificado con grep de `FindClass/CallStaticVoid` en todo `runtime/` y `rexglue_glue/`). El preset touch del launcher persiste con coordenadas normalizadas (`touch_presets.json`, schema v1). Queda para C-3: enganchar `GamepadOverlay` en la pantalla de juego (`GameHost`); la entrada real en el juego se valida en dispositivo (fase E/F, PENDIENTE DE VALIDACIÓN).
+3. **minSdk 24 conservado.** Análisis exigido y realizado sobre código real:
+   - El manifest del motor declara `minSdkVersion=29` (`android/AndroidManifest.xml:9`), pero es la elección del APK propio del motor, **no** un requisito demostrado de la librería.
+   - Requisito real de CARGA: `runtime/apu/output.cpp:9` incluye `<aaudio/AAudio.h>` y la .so enlaza `aaudio` directamente (R10); libaaudio existe desde API **26**. En API 24-25 el linker no puede cargar `libgta4iv.so` (símbolos de libaaudio ausentes). **No existe alternativa compatible sin modificar el motor** (dlopen débil + fallback OpenSL ES sería un parche del motor, fuera de alcance autorizado).
+   - Los demás usos >24 del motor están guardados en tiempo de ejecución: `SDK_INT >= 30` (`setPreferMinimalPostProcessing`, MainActivity.java:129) y `>= 28` (cutout, MainActivity.java:134). No hay `ASharedMemory`, `AImageReader` ni `__ANDROID_API__` en `runtime/`/`rexglue_glue/`.
+   - Consecuencias documentadas: el launcher se instala y funciona (menús, saves, ajustes) en API 24-25; el arranque del juego queda bloqueado con mensaje explícito por la compuerta `ENGINE_MIN_API = 26` de `Gta4Engine.load()` (nunca falla silenciosamente). Subir a 29 excluiría dispositivos API 24-28 de la instalación sin necesidad. El dispositivo objetivo (Galaxy S20 FE 5G, API 29+) supera ambos pisos. Si en C-2+ aparece una dependencia dura de 28/29 en el camino del juego, se documentará con el mismo método antes de tocar Gradle.
+4. **Materiales**: C-1 compilado y probado SIN ISO ni `.so` del motor. Las pruebas de contrato del bridge usan una **librería de prueba** (`bridge/tests/stub_engine_lib.cpp`, `libgta4iv_test.so`) que implementa los mismos 7 símbolos; están etiquetadas como tales y son distintos de las pruebas contra el motor real, que siguen **PENDIENTES DE VALIDACIÓN** (requieren el `.so` arm64 que produce `tools/build-android.sh` con la ISO).
+
+## Implementación (archivos nuevos y modificados)
+
+**C++ — bridge (nuevo, `bridge/`):**
+- `gta4_bridge.h` — ABI v1 pública: structs congelados (`static_assert` 64/48 bytes), códigos de error, máscara de símbolos.
+- `gta4_bridge.cpp` — implementación completa: dlopen/dlsym de `libgta4iv.so` (RTLD_NOW|RTLD_LOCAL), validación de opciones y switches según el parser real del motor, escritura atómica tmp+fsync+rename, ventana de estadísticas de 240 muestras con percentiles, last_error por hilo, mutex de estado.
+- `gta4_bridge_jni.cpp` — adaptador Android: `JNI_OnLoad` con `RegisterNatives` sobre `com.example.engine.JniEngineNative` (12 métodos; desajuste de firma = `JNI_ERR` en carga, no fallo tardío).
+- `CMakeLists.txt` — `libgta4bridge.so` arm64-v8a; NO compila el motor (se resuelve con dlopen en ejecución), así que CI compila sin ISO.
+- `tests/stub_engine_lib.cpp`, `tests/host_contract_test.cpp`, `tests/run_host_tests.sh` — prueba de contrato en host sin Android SDK.
+
+**Kotlin (nuevo):**
+- `engine/EngineAbi.kt` — espejo tipado de la ABI (versión, errores, máscara, lectores ByteBuffer little-endian con offsets congelados, `AbiCheck`, `ENGINE_MIN_API = 26` con su justificación citada).
+- `engine/EngineNative.kt` — interfaz + `JniEngineNative` (`external`, nombres idénticos al registro JNI).
+- `engine/Gta4Engine.kt` — fachada: carga con compuerta de API + handshake + verificación de ABI/símbolos, start, setOption, telemetría (`pollFrameStats`), pad, superficie, foco/fondo, shutdown, status/lastError, sink de auditoría (`AuditEvent`).
+- `engine/EngineOptions.kt` — mapeo `EngineConfig` → claves reales (§4 del plan): switches calientes + `vk_driver` de arranque; degradación automática SIEMPRE a 0 (`draw_distance_auto`, `thermal_ceiling`, `fps_guard`, §7 de la spec); texturas y Vulkan=disabled declarados sin clave real (nunca inventados).
+- `data/engine/SwitchWriter.kt` — validación (23 switches calientes + `vk_driver`; charset del parser del motor; `frame_limit` restringido a 0/30/40/60/120 porque otro valor sería SIN LÍMITE dentro del motor) + escritura atómica con `.bak` vía `AtomicFileStore`.
+- `data/engine/XContentReader.kt` — parser del formato real `XCONTENT_DATA` (308 bytes BE, offsets 0/4/8/264 según `rex/system/xam/content_manager.h:44-77`; UTF-16BE en 8; nombre "EPISODIO - MISIÓN - MM/DD/YY HH:MM:SS" según `runtime/os/launcher_ui.cpp:387-412`).
+- `ui/overlay/PadOverlayLogic.kt` — lógica PURA del pad táctil (sin clases Android): `PadBits` (valores literales de `TouchControls.java:25-28`, fijados por prueba), `PadAction` (botón/trigger/stick), `PadBindings.DEFAULT` (mapeo ControlId→acción real del pad), `PadState` (contrato EXACTO de `nativeSetPad`) y `PadOverlayController` (pulsar/soltar multitáctil con refcount por control; el bit compartido JUMP/SPRINT→A sobrevive a la liberación parcial — defecto detectado y corregido por la propia suite; sticks con zona muerta radial, sensibilidad 0.5..1.5 y Y de pantalla invertida al contrato del motor; deduplicación estricta; `releaseAll` a cero con una sola emisión).
+- `ui/overlay/GamepadOverlay.kt` — Composable del overlay (joystick + botones) alimentado por `PadOverlaySnapshot`; el enganche en la pantalla de juego (`GameHost`) es C-3.
+- `app/src/test/java/com/example/ui/overlay/PadOverlayLogicTest.kt` — 16 pruebas del pad: bits literales del motor, bindings completos, trigger a escala 255, bit compartido que sobrevive, dos dedos en el mismo botón, zona muerta/reescalado/Y-flip/sensibilidad, canales de stick independientes, deduplicación, `releaseAll`, y el canal completo overlay→fachada con sustituto tipado de `EngineNative`.
+
+**Modificados:** `app/build.gradle.kts` (`externalNativeBuild` → `bridge/CMakeLists.txt`, `ndkVersion 27.2.12479018`, `abiFilters arm64-v8a`; **minSdk 24 sin cambios**), `data/model/EngineModels.kt` (`FpsLimitOption` a límites nativos), `app/src/test/java/com/example/PersistenceRepositoriesTest.kt` (adaptado + prueba de caída 45→60), `.github/workflows/android-ci.yml` (instala NDK 27.2 + CMake 3.22.1; dispara también en push a `gta4-android-arm64`).
+
+## Documentación ABI (entrada / salida / errores / prueba)
+
+| Función | Entrada | Salida | Errores | Prueba | Estado |
+|---|---|---|---|---|---|
+| `gta4b_abi_version` | — | u32 constante | — | host: igualdad con 1 | Verificado en host |
+| `gta4b_set_game_lib_name` | nombre de .so | void | texto en last_error | host: handshake con nombre pedido | Verificado en host |
+| `gta4b_handshake` | `Gta4bHandshakeInfo*` (64 B) | struct {abi, mask, loaded, name} | INVALID (NULL), NOT_LOADED (dlopen), ABI (máscara incompleta) | host: OK / NOT_LOADED / INVALID / máscara 0x7F | Verificado en host; carga real de la .so del motor PENDIENTE DE VALIDACIÓN |
+| `gta4b_start` | dirs + 0..64 opciones `NAME=value` | código | INVALID por opción, NOT_LOADED sin motor, ENGINE sin JNIEnv | host: 9 aserciones de validación + unión exacta | Lógica verificada en host; arranque del hilo guest real PENDIENTE DE VALIDACIÓN (motor+ISO) |
+| `gta4b_set_option` | key+value de switch | código | INVALID (clave/valor/límite), NOT_LOADED (sin start), IO (fs) | host: 12 casos + contenido de archivos | Escritura verificada en host; aplicación en el motor en caliente PENDIENTE DE VALIDACIÓN (dispositivo) |
+| `gta4b_get_frame_stats` | `Gta4bFrameStats*` (48 B) | stats con percentiles | INVALID, NOT_LOADED | host: math exacta + tope 240 | Ventana verificada en host; valores reales del juego PENDIENTES DE VALIDACIÓN |
+| `gta4b_set_pad` | 7 enteros (contrato u16/u8/i16) | void | texto en last_error | host: anchos de tipo intactos | Reenvío verificado; acción en juego PENDIENTE (C-3, dispositivo) |
+| `gta4b_set_surface` | Surface (jobject) o NULL | void | texto en last_error | host: NULL + puntero | Reenvío verificado; swapchain Vulkan PENDIENTE (dispositivo) |
+| `gta4b_set_focus` / `gta4b_set_background` | bool | void | texto en last_error | host: flags | Reenvío verificado; START por foco PENDIENTE (dispositivo) |
+| `gta4b_shutdown` | reason 1..15 | código | INVALID, NOT_LOADED, ENGINE (secuencia completa C-4) | host: rangos + secuencia parcial | Parcial verificado; cierre completo B4/C-4 PENDIENTE |
+| `gta4b_status` | buffer + n | texto de `Describe()` | INVALID, NOT_LOADED | host: texto | Verificado en host |
+| `gta4b_last_error` | buffer + n | longitud + texto | — | host: por-hilo | Verificado en host |
+
+## Pruebas ejecutadas (evidencia)
+
+1. **Contrato de host (bridge real contra librería de prueba):** `bridge/tests/run_host_tests.sh` — `g++ -std=c++17 -Wall -Wextra -Werror`, 78 comprobaciones, **0 fallos** (`CONTRATO DE HOST: OK`). Cubre: resolución dlopen/dlsym de los 7 símbolos, probe honesto sin motor, 9 validaciones de `start` (incluido valor con `=` interno), 12 validaciones de `set_option` (incluidos frame_limit 45/20 y vk_driver en caliente), matemática exacta de la ventana de stats, reenvío de pad/surface/fondo con anchos de tipo, status, y la secuencia parcial de shutdown que devuelve `ENGINE` (nunca OK) mientras la secuencia completa sea C-4.
+2. **Unidad JVM (fachada, datos y pad táctil, sin Android):** 46 pruebas — `PadOverlayLogicTest` (16), `EngineOptionsMappingTest` (8), `BridgeContractTest` (9), `SwitchWriterTest` (6), `XContentReaderTest` (6) y el canal overlay→fachada (incluido en las 16). Ejecutadas localmente con Kotlin 2.1.20 + JUnit 4.13.2 (stubs JVM de `android.os.Build` y jar `org.json` de Maven Central; mismo código que compila el CI): **OK (46 tests)**. En CI corren vía `testDebugUnitTest` junto a `PersistenceRepositoriesTest` (Robolectric).
+3. **CI (GitHub Actions):** el workflow «Android launcher validation» compila `libgta4bridge.so` (NDK 27.2 + CMake 3.22.1), ejecuta el contrato de host del bridge y toda la suite JVM; su resultado queda registrado en la pestaña Actions del repositorio para cada push de `gta4-android-arm64`.
+
+## Estado del checklist (sin cambios de estado salvo lo indicado)
+
+- **C-1 (nuevo):** IMPLEMENTED AND TESTED en sus términos verificables sin motor (host 78/78 + JVM 46/46, incluido el pad táctil del launcher); ABI v1 congelada. Todo lo dependiente del motor real queda PENDIENTE DE VALIDACIÓN y está marcado fila por fila en la tabla anterior.
+- ENG/UI/VIS: sin cambios respecto a C-0 (la pantalla a pantalla llega en C-3).
+
+## Bloqueadores restantes
+
+1. `libgta4iv.so` arm64 del motor — requiere ISO del usuario + `tools/build-android.sh` (C-5). Sin él: sin arranque real, sin telemetría de juego, sin validación de switches en caliente.
+2. Dispositivo (Galaxy S20 FE 5G / SM-G781U) para UI-02..UI-13, ENG-03/04 y rendimiento 45/60 FPS.
+3. Cierre limpio completo (B4) — secuencia C-4 pendiente de diseño+prueba; el bridge ya declara honestamente su estado parcial (`ENGINE`).
+4. `swapCount` no expuesto por JNI del motor: se derivará del texto de `nativeStatus` en C-3 (o se solicitará al motor como mejora).
