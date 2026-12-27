@@ -299,8 +299,32 @@ class GameSessionControllerTest {
     // ---- superficie ------------------------------------------------------------
 
     @Test
-    fun superficieAcopladaYDesacopladaSeReenvianFielmente() {
+    fun superficieCreadaAntesDeCargarSeEntregaCuandoElBridgeEstaListo() {
         val (controller, native) = bootableController()
+        val marker = Any()
+        // Caso REAL de GameHost: surfaceCreated puede dispararse ANTES de que
+        // prepare() termine. El controlador la guarda en buffer y la entrega en
+        // cuanto el bridge está cargado (y la re-entrega tras start): si se
+        // perdiera, el juego renderizaría en nada.
+        controller.attachSurface(marker)
+        assertTrue(native.surfaces.isEmpty()) // el motor aún no está cargado: en buffer
+
+        controller.prepare()
+        assertEquals(listOf<Any?>(marker), native.surfaces) // entregada tras la carga
+
+        val saveDir = tmp.newFolder("save_gta4")
+        launchRunning(controller, native, saveDir)
+        assertTrue((controller.state.value as GameSessionState.Active).surfaceAttached)
+
+        controller.detachSurface()
+        assertEquals(null, native.surfaces.last())
+        assertFalse((controller.state.value as GameSessionState.Active).surfaceAttached)
+    }
+
+    @Test
+    fun superficieAcopladaTrasLaCargaSeReenviaFielmente() {
+        val (controller, native) = bootableController()
+        controller.prepare()
         val marker = Any()
         controller.attachSurface(marker)
         assertEquals(listOf<Any?>(marker), native.surfaces)
@@ -310,7 +334,7 @@ class GameSessionControllerTest {
         assertTrue((controller.state.value as GameSessionState.Active).surfaceAttached)
 
         controller.detachSurface()
-        assertEquals(listOf<Any?>(marker, null), native.surfaces)
+        assertEquals(null, native.surfaces.last())
         assertFalse((controller.state.value as GameSessionState.Active).surfaceAttached)
     }
 

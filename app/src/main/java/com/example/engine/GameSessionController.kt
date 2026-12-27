@@ -112,6 +112,13 @@ class GameSessionController(
 
     private val lock = Any()
     private var surfaceAttached = false
+    /**
+     * Superficie entregada por GameHost. En el flujo real, surfaceCreated puede
+     * dispararse ANTES de que prepare() termine de cargar el bridge: se guarda y
+     * se entrega en cuanto el motor está cargado (y re-enviada tras start), sin
+     * perderla — el juego se quedaría sin superficie y renderizaría nada.
+     */
+    private var pendingSurface: Any? = null
     private var zeroSamplePolls = 0
 
     /** Arranque real posible AHORA (Ready con la librería del motor cargada). */
@@ -169,6 +176,8 @@ class GameSessionController(
             return
         }
         audit("Motor ${info.gameLibName} cargado: sesión lista para arrancar.")
+        // Entrega la superficie que llegó antes de la carga (si la hay).
+        pendingSurface?.let { engine.setSurface(it) }
         _state.value = GameSessionState.Ready(handshake = info, bootable = true, blockedReason = null)
     }
 
@@ -208,6 +217,8 @@ class GameSessionController(
         }
         zeroSamplePolls = 0
         audit("Motor arrancado (gameDir=${gameDir.path}, saveDir=${saveDir.path}).")
+        // Re-entrega garantizada tras start: el motor no puede renderizar sin ella.
+        pendingSurface?.let { engine.setSurface(it) }
         _state.value = GameSessionState.Active(
             phase = ActivePhase.RUNNING,
             surfaceAttached = surfaceAttached,
@@ -217,10 +228,15 @@ class GameSessionController(
         )
     }
 
-    /** Acopla la superficie (SurfaceView); null desacopla. Reenvío fiel. */
+    /**
+     * Acopla la superficie (SurfaceView); null desacopla. Si el bridge aún no
+     * está cargado, la superficie queda en buffer y se entrega en
+     * [prepare]/[launch] (ver [pendingSurface]).
+     */
     fun attachSurface(surface: Any?) = synchronized(lock) {
         surfaceAttached = surface != null
-        engine.setSurface(surface)
+        pendingSurface = surface
+        if (engine.loaded && surface != null) engine.setSurface(surface)
         val active = _state.value as? GameSessionState.Active
         if (active != null) _state.value = active.copy(surfaceAttached = surfaceAttached)
     }
@@ -228,7 +244,8 @@ class GameSessionController(
     /** Desacopla la superficie (surfaceDestroyed / salida). */
     fun detachSurface() = synchronized(lock) {
         surfaceAttached = false
-        engine.setSurface(null)
+        pendingSurface = null
+        if (engine.loaded) engine.setSurface(null)
         val active = _state.value as? GameSessionState.Active
         if (active != null) _state.value = active.copy(surfaceAttached = false)
     }
@@ -325,6 +342,7 @@ class GameSessionController(
         }
         engine.setSurface(null)
         surfaceAttached = false
+        pendingSurface = null
         val result = engine.shutdown(reason.code)
         when (result) {
             Gta4EngineError.OK -> _state.value = GameSessionState.Terminated(
