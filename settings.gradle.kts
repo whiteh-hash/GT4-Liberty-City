@@ -18,6 +18,13 @@ dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
     google()
+    // Mirror oficial de Google para Maven Central. repo.maven.apache.org devuelve
+    // HTTP 429 (rate limit) a los runners de GitHub Actions y la descarga del
+    // runtime nativo de Robolectric falla de forma intermitente (CI 2026-12-27).
+    maven {
+      url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+      content { includeGroup("org.robolectric") }
+    }
     mavenCentral()
   }
 }
