@@ -225,14 +225,18 @@ int main() {
   Check(file != nullptr, "archivo frame_limit escrito junto al save dir");
   if (file) {
     char text[32] = {0};
-    std::fgets(text, sizeof(text), file);
+    if (std::fgets(text, sizeof(text), file) == nullptr) {
+      text[0] = '\0';
+    }
     std::fclose(file);
     Check(std::strcmp(text, "60") == 0, "contenido de frame_limit == '60'");
   }
   file = std::fopen(SwitchPath("quality").c_str(), "rb");
   if (file) {
     char text[32] = {0};
-    std::fgets(text, sizeof(text), file);
+    if (std::fgets(text, sizeof(text), file) == nullptr) {
+      text[0] = '\0';
+    }
     std::fclose(file);
     Check(std::strcmp(text, "alta") == 0, "contenido de quality == 'alta'");
   } else {
