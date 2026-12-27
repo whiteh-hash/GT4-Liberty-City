@@ -197,11 +197,17 @@ fun GameHostScreen(
 
 @Composable
 private fun SessionPill(text: String) {
-    StatusPill(
-        text = text,
-        color = LibertyAmber,
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 18.dp),
-    )
+    // Contenedor propio: la extensión Modifier.align solo existe dentro de
+    // BoxScope, y esta píldora se llama desde el `when` del anfitrión. Un Box
+    // sin modificadores de entrada NO consume toques: llegan al juego/overlay.
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        StatusPill(
+            text = text,
+            color = LibertyAmber,
+            modifier = Modifier.padding(top = 18.dp),
+        )
+    }
 }
