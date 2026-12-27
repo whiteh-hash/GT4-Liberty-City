@@ -148,3 +148,18 @@ Etapa C-1: bridge nativo (`libgta4bridge.so`) + fachada Kotlin tipada + tests de
 2. Dispositivo (Galaxy S20 FE 5G / SM-G781U) para UI-02..UI-13, ENG-03/04 y rendimiento 45/60 FPS.
 3. Cierre limpio completo (B4) — secuencia C-4 pendiente de diseño+prueba; el bridge ya declara honestamente su estado parcial (`ENGINE`).
 4. `swapCount` no expuesto por JNI del motor: se derivará del texto de `nativeStatus` en C-3 (o se solicitará al motor como mejora).
+
+## Actualización 2026-12-28 — CI en verde (evidencia verificada)
+
+El workflow «Android launcher validation» pasó COMPLETO en `gta4-android-arm64` @ `9b605a3` (run visible en la pestaña Actions): contrato de host del bridge **78/78 PASS**, suite JVM **47 tests OK** (incluida `PersistenceRepositoriesTest` vía Robolectric) y `assembleDebug` arm64-v8a con `libgta4bridge.so` compilado por CMake/NDK 27.2. **El gate de salida de C-1 queda CUMPLIDO.**
+
+Correcciones aplicadas tras la última sesión del agente (un commit y un push por avance, para que nada se pierda):
+
+1. `fix(ci)`: usar el valor de retorno de `fgets` en `host_contract_test.cpp` (CI compila con `-Werror=unused-result`).
+2. `fix(build)`: ruta de CMake fuera del repositorio — `file("../../bridge/...")` resolvía contra el directorio del módulo y salía del árbol del proyecto (CXX1400); ahora `file("$rootDir/bridge/CMakeLists.txt")`.
+3. `fix(build)`: `PointerInputChange.isPressed` no existe en la API actual de Compose; se usa la propiedad miembro `pressed` en `GamepadOverlay.kt` (lógica idéntica).
+4. `fix(bridge)`: `(void)env` en `AbiVersion` de `gta4_bridge_jni.cpp` (`-Wunused-parameter` con `-Werror`).
+5. `fix(ci)`: `debug.keystore` está en `.gitignore` por convención local; el runner lo genera con las credenciales exactas que espera el `signingConfig` debug (android / androiddebugkey).
+6. `fix(ci)`/`fix(test)`: `repo.maven.apache.org` responde **HTTP 429** a los runners de GitHub Actions y la descarga del runtime nativo de Robolectric fallaba de forma intermitente. Se añadió el espejo oficial de Google de Maven Central: para el grupo `org.robolectric` en los repositorios de Gradle (`settings.gradle.kts`) y para el fetcher propio de Robolectric vía `robolectric.dependency.repo.url` en las tareas de test.
+
+Estado tras estas correcciones: sin cambios funcionales de código — solo compilación/CI. C-1 sigue siendo la última etapa implementada; **C-2 (GameHost) NO IMPLEMENTADO**, igual que las etapas C-3…C-6 y los bloqueadores listados arriba.
