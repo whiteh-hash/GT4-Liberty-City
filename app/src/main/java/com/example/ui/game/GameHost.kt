@@ -21,8 +21,12 @@ import com.example.engine.ActivePhase
 import com.example.engine.GameSessionController
 import com.example.engine.GameSessionState
 import com.example.engine.ShutdownReason
+import com.example.data.model.ControlGlobalSettings
+import com.example.data.model.TouchPreset
 import com.example.ui.components.LibertyDialog
 import com.example.ui.components.StatusPill
+import com.example.ui.overlay.GamepadOverlay
+import com.example.ui.overlay.PadState
 import com.example.ui.theme.LibertyAmber
 import com.example.ui.theme.LibertyObsidian
 import kotlinx.coroutines.delay
@@ -48,6 +52,9 @@ import kotlinx.coroutines.isActive
 @Composable
 fun GameHostScreen(
     controller: GameSessionController,
+    preset: TouchPreset,
+    controlSettings: ControlGlobalSettings,
+    onPadChange: (PadState) -> Unit,
     onExit: () -> Unit,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
@@ -137,6 +144,18 @@ fun GameHostScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Overlay táctil del launcher: ÚNICO escritor de os::touch_pad en esta
+        // integración (C-1); activo solo con la sesión viva. Sus coordenadas
+        // son las del preset activo del editor, persistidas y versionadas.
+        if (state is GameSessionState.Active) {
+            GamepadOverlay(
+                preset = preset,
+                settings = controlSettings,
+                onPadChange = onPadChange,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         when (val s = state) {
             is GameSessionState.Preparing -> SessionPill("Cargando el bridge del motor…")

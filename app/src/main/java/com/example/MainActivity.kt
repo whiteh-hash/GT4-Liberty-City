@@ -252,10 +252,14 @@ private fun LibertyLauncherApp(
                 )
 
                 // Anfitrión del juego (C-2): SurfaceView + ciclo de vida + cierre
-                // ordenado. Solo es alcanzable cuando el gate de arranque está
-                // abierto; sin motor empaquetado la navegación nunca llega aquí.
+                // ordenado + overlay táctil real (C-3e). Solo es alcanzable cuando
+                // el gate de arranque está abierto; sin motor empaquetado la
+                // navegación nunca llega aquí.
                 AppScreen.GAME -> GameHostScreen(
                     controller = viewModel.sessionController,
+                    preset = state.presetStore.activePreset,
+                    controlSettings = state.presetStore.settings,
+                    onPadChange = viewModel::setGamePad,
                     onExit = { viewModel.navigateTo(AppScreen.MAIN_MENU) },
                 )
             }

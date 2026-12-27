@@ -572,6 +572,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Canal real de entrada del juego (C-1/C-3e): el overlay emite el estado
+     * exacto del contrato `nativeSetPad` (botones u16, triggers 0..255, sticks
+     * i16 con Y arriba). Sin motor cargado, la fachada no-op ya es honesta.
+     */
+    fun setGamePad(pad: com.example.ui.overlay.PadState) {
+        engine.setPad(
+            buttons = pad.buttons,
+            leftTrigger = pad.leftTrigger,
+            rightTrigger = pad.rightTrigger,
+            thumbLx = pad.thumbLx,
+            thumbLy = pad.thumbLy,
+            thumbRx = pad.thumbRx,
+            thumbRy = pad.thumbRy,
+        )
+    }
+
     fun backupSlot(slot: SaveSlot) {
         viewModelScope.launch(Dispatchers.IO) {
             saveRepo.backupSlot(slot).onSuccess { entry ->
