@@ -110,6 +110,36 @@ XEXP de prueba con pin real → rechazado con el mensaje exacto del motor. Cross
 `xex_info.py` de 360tools (implementación independiente): concordancia total en flags,
 header count, security offset e image size.
 
+### 5b. Resultados REALES sobre el `default.xex` del usuario (28-dic-2026)
+
+El usuario subió su `default.xex` (SHA-256 `586f29cd…0ac37`) y se inspeccionó con
+`xex_inspect.py` (con módulo `xxhash` instalado → digest completo activo):
+
+| Campo | Valor real | Pin del motor | Resultado |
+|---|---|---|---|
+| Tamaño | 11.841.536 bytes | — | — |
+| Module flags | 0x00000001 (TITLE) | 0x00000001 | OK |
+| Media ID | `6AC07221` | `6AC07221` | OK |
+| Title ID | `545407F2` | `545407F2` | OK |
+| Versión XEX / base | 0.0.0.5 / 0.0.0.5 | 0x00000005 / 0x00000005 | OK (retail 1.00, sin TU aplicado) |
+| Región | USA `0x000000FF` exacta | `0x000000FF` | OK |
+| SHA-1(firma RSA) | `192b3f56…51a89` | `192b3f56…51a89` | OK |
+| XXH3-64 completo | `2823947441600373906` | `2823947441600373906` | **OK — archivo entero idéntico al retail** |
+| Formato | cifrado=normal (1), compresión=basic (1), info_size=0x20 | — | coherente con retail |
+| Secciones | code=144 data=115 ro=28 páginas; load 0x82000000; imagen 0x11F0000 | — | — |
+
+**Veredicto: `supported` · exit 0** (selftest 13/13 en la misma sesión). El XEX del
+usuario ES el retail USA 1.00 que el motor exige, verificado byte a byte por el digest
+del archivo completo — no solo metadatos. Cross-check con `xex_info.py` de 360tools:
+coincide en los campos duros (file size, module flags 0x1, security 0x90, header count
+15, image size 0x11F0000, execution info en 0x1CFC-adjacente). Nota honesta: 360tools
+usa una convención de etiquetas distinta al enum del motor (`xex2_info.h:283-314`) —
+p. ej. llama «DELTA_PATCH_DESCRIPTOR» a la entrada que en el motor es
+`XEX_HEADER_TLS_INFO (0x00020104)`; nuestro inspector sigue EL ENUM DEL MOTOR, que es el
+árbitro del veredicto. Dato estructural confirmado en el volcado real de la tabla de 15
+headers: el XEX base de disco NO lleva `XEX_HEADER_DELTA_PATCH_DESCRIPTOR (0x000005FF)` —
+el delta lo lleva el XEXP del TU8, como exige `ValidatePatch` (`gta4_installer.cpp:333`).
+
 ## 6. Limitaciones encontradas (reales, no inventadas)
 
 1. **Clave RPF AES no definida en el repo público** (`GTA4_RPF_AES_KEY_SOURCE`): el build exige aportarla localmente; el runtime además busca `resources/aes_key.bin`.
@@ -131,6 +161,8 @@ Solo se marca como generado cuando TODAS estas condiciones tengan evidencia:
 
 Precondición ya automatizable: `xex_inspect.py` sobre tu `default.xex` debe terminar en
 «supported» (todos los pines del §2) antes de gastar horas de codegen/build.
+**CUMPLIDA (28-dic-2026): el archivo real terminó en `supported` con digest completo
+(§5b) — la precondición del codegen ya está validada con TU material.**
 
 ## 8. Estado
 
@@ -139,6 +171,7 @@ Precondición ya automatizable: `xex_inspect.py` sobre tu `default.xex` debe ter
 | Launcher (diseño no negociable, intacto) | Compilable en CI, tests Robolectric; sin cambios en `main` |
 | `libgta4bridge.so` (ABI v1) | Implementado + host contract tests; compilable SIN ISO |
 | Verificador local (`verify_game_files.py` + `xex_inspect.py`) | Implementado, selftest 13/13, cross-check 360tools OK |
+| `default.xex` del usuario (real) | **VALIDADO 28-dic-2026 — `supported`, digest completo OK (§5b)** |
 | Resolución XEX base vs TU8 | **CERRADA** (§1, con file:line) |
 | `libgta4iv.so` | **NO EXISTE** — requiere C-1..C-7 en la máquina del usuario |
 | Validación en dispositivo (ENG-01..05, 60 FPS) | **PENDIENTE DE VALIDACIÓN** (hardware + material del usuario) |

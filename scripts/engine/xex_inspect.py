@@ -225,13 +225,15 @@ def parse_xex(data: bytes) -> dict:
                 "delta_image_target_offset": be32(data, value + 0x48),
             }
         elif key == XEX_HEADER_FILE_FORMAT_INFO:
-            if value < table_end or value > header_size or 0x0C > header_size - value:
+            # xex2_opt_file_format_info (xex2_info.h:369-377): {be<u32> info_size,
+            # be<u16> encryption_type, be<u16> compression_type, union compression_info}
+            if value < table_end or value > header_size or 0x08 > header_size - value:
                 out["error"] = "The XEX2 file-format header is outside the bounded header data."
                 return out
             fmt_info = {
                 "info_size": be32(data, value + 0x00),
-                "encryption_type": be32(data, value + 0x04),
-                "compression_type": be32(data, value + 0x08),
+                "encryption_type": struct.unpack_from(">H", data, value + 0x04)[0],
+                "compression_type": struct.unpack_from(">H", data, value + 0x06)[0],
             }
     if exec_info is None:
         out["error"] = "The XEX2 image is missing its execution-information header."
@@ -350,8 +352,10 @@ def print_report(info: dict, verdict: dict, path: str) -> None:
     ff = info.get("file_format")
     if ff:
         enc = {0: "none", 1: "normal"}.get(ff["encryption_type"], str(ff["encryption_type"]))
-        comp = {0: "none", 1: "basic", 2: "normal"}.get(ff["compression_type"], str(ff["compression_type"]))
-        print(f"  Formato:               cifrado={enc} compresión={comp}")
+        comp = {0: "none", 1: "basic", 2: "normal", 3: "delta"}.get(
+            ff["compression_type"], str(ff["compression_type"]))
+        print(f"  Formato:               cifrado={enc} ({ff['encryption_type']}) "
+              f"compresión={comp} ({ff['compression_type']}) · info_size=0x{ff['info_size']:X}")
     print(f"  Estado:                {verdict['status']}")
     print(f"  Detalle:               {verdict['reason']}")
 
@@ -362,7 +366,7 @@ def make_fixture(*, title=GTA4_TITLE_ID, media=GTA4_USA_MEDIA_ID, version=REQUIR
     """Fixture XEX2 estructuralmente válido (para --selftest; NO es el retail real)."""
     blocks = []
     exec_info = struct.pack(">IIII4BI", media, version, base_version, title, 3, 1, 1, 1, 0)
-    fmt = struct.pack(">III", 0x14, XEX_ENCRYPTION_NORMAL, XEX_COMPRESSION_NORMAL)
+    fmt = struct.pack(">IHH", 0x14, XEX_ENCRYPTION_NORMAL, XEX_COMPRESSION_NORMAL)
     sec = bytearray(SECURITY_PREFIX + 0x18)
     struct.pack_into(">I", sec, 0x00, SECURITY_PREFIX + 0x18)
     struct.pack_into(">I", sec, 0x04, 0x400000)
@@ -443,7 +447,7 @@ def selftest() -> int:
         patch_rsa = b"\x5A" * RSA_SIZE
         exec_info = struct.pack(">IIII4BI", GTA4_USA_MEDIA_ID, 0x00000805, REQUIRED_BASE_VERSION,
                                 GTA4_TITLE_ID, 3, 1, 1, 1, 0)
-        fmt = struct.pack(">III", 0x14, XEX_ENCRYPTION_NORMAL, XEX_COMPRESSION_NORMAL)
+        fmt = struct.pack(">IHH", 0x14, XEX_ENCRYPTION_NORMAL, XEX_COMPRESSION_NORMAL)
         delta = bytearray(DELTA_DESC_PREFIX + 0x10)
         struct.pack_into(">I", delta, 0x00, DELTA_DESC_PREFIX + 0x10)
         struct.pack_into(">I", delta, 0x04, REQUIRED_TARGET_VERSION)
