@@ -73,7 +73,21 @@ android {
   buildFeatures {
     compose = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Robolectric descarga los jars android-all con su propio fetcher (no usa los
+      // repositorios de Gradle) y repo.maven.apache.org limita a 429 a los runners
+      // de GitHub Actions. Se redirige al espejo oficial de Google de Maven Central.
+      all { test ->
+        test.systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2",
+        )
+        test.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
