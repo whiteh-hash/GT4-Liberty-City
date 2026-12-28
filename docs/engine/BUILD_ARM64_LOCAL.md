@@ -1,6 +1,21 @@
-# Build ARM64 local del motor — de `ppc_iv/` a `libgta4iv.so` y al APK
+# Build ARM64 del motor — de `ppc_iv/` a `libgta4iv.so` y al APK (CI)
 
 **Rama:** `gta4-android-arm64` · **28-dic-2026.** Esta etapa produce las piezas ejecutables:
+`libgta4iv.so` (motor real LibertyDroid + código recompilado del juego), `libgta4bridge.so`
+
+El sandbox de trabajo tiene 4 GB de RAM: la unidad
+`rexglue/src/graphics/gta4_native/graphics_system.cpp` (39.849 líneas + LUT constexpr de
+434 KB) consume >3.4 GB en el FRONTEND de clang y muere por OOM incluso con `-O0 -g0`.
+El build completo corre pues en **GitHub Actions** (runner `ubuntu-latest`, 16 GB):
+
+- Repo privado del build: `whiteh-hash/gt4-build-private` (rama `gta4-android-arm64`).
+- El XEX entra como **asset de una release privada** de ese repo — nunca como commit;
+  el runner lo valida contra los pines del motor antes de usarlo y el material se
+  destruye al terminar el job (el runner es efímero).
+- Workflow: `android-ci.yml` → job `engine-and-apk` (solo en `workflow_dispatch`).
+- Artefactos por run (7 días): `app-debug.apk`, `libgta4iv.so`, `libvulkan_turnip.so`.
+- El repo público (`whiteh-hash/GT4-Liberty-City`) no lleva material — igual que antes.
+
 `libgta4iv.so` (motor real LibertyDroid + código recompilado del juego), `libgta4bridge.so`
 (puente ABI v1, ya implementado), el APK del launcher con ambas integradas, y los comandos
 de importación del juego al teléfono. **El TU8 sigue sin estar en poder del usuario y NO se
