@@ -42,7 +42,10 @@ fi
 
 # 1) Shaders SPIR-V de xenia con las shader-tools del NDK (glslc/spirv-opt/spirv-dis).
 #    El script del motor hardcodea windows-x86_64: parche mínimo local (no se publica).
-sed -i 's|shader-tools", "windows-x86_64|shader-tools", "linux-x86_64|; s|glslc.exe|glslc|; s|spirv-opt.exe|spirv-opt|; s|spirv-dis.exe|spirv-dis|' "$ENG/tools/build-xenia-shaders.py"
+#    Además su fallback de NDK usa os.path.join(os.environ["LOCALAPPDATA"], ...) como
+#    default de os.environ.get: ese argumento se evalúa SIEMPRE (KeyError en Linux aunque
+#    ANDROID_NDK esté definida), así que la línea se sustituye por la lectura directa.
+sed -i 's|shader-tools", "windows-x86_64|shader-tools", "linux-x86_64|; s|glslc.exe|glslc|; s|spirv-opt.exe|spirv-opt|; s|spirv-dis.exe|spirv-dis|; s|NDK = os.environ.get("ANDROID_NDK", .*|NDK = os.environ["ANDROID_NDK"]|' "$ENG/tools/build-xenia-shaders.py"
 ANDROID_NDK="$NDK" "$PY" "$ENG/tools/build-xenia-shaders.py"
 
 # 2) DXC oficial (SPIR-V) para la cache de shader overrides del renderer.
@@ -52,7 +55,7 @@ DXC_ROOT="${DXC_ROOT:?ruta del build oficial de DXC (bin/dxc + lib)}"
   --source-root "$ENG/third_party/rexglue/LibertyRecompLib/shader_overrides" \
   --output "$ENG/rexglue_glue/shader_override_cache.cpp" \
   --dxc "$DXC_ROOT/bin/dxc" --dxc-library-path "$DXC_ROOT/lib" \
-  --glslang-validator "${GLSLANG_VALIDATOR:?ruta a glslangValidator}" \
+  --glslang-validator "${GLSLANG_VALIDATOR:-glslangValidator}" \
   --spirv-val "$NDK/shader-tools/linux-x86_64/spirv-val"
 
 # 3) Configure + build (target gta4app = libgta4.so; API 29 por ELF TLS).
