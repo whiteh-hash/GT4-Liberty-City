@@ -1,0 +1,158 @@
+name: build-gta4-android
+
+# Construye el port GTA IV para Android ARM64 en el runner de GitHub (16 GB RAM):
+#   XEX base del usuario -> codegen (ppc_iv) -> libgta4iv.so -> APK del launcher
+#   con libgta4bridge.so + libgta4iv.so + hooks adrenotools + Turnip a6xx.
+#
+# El XEX NUNCA se commitea: entra como asset de una release de ESTE repo (input
+# `release_tag`) y vive solo durante el job; el runner se descarta al terminar y
+# no queda rastro en el historial de git. Los artefactos (APK + libgta4iv.so) se
+# suben con retención corta para que los descargue el propietario.
+#
+# Sin TU8 el job compila todo igual: el TU8 solo hace falta para el staging del
+# instalador en el dispositivo, y ahí se reporta honestamente (nada se simula).
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag de la release de este repo que contiene el default.xex'
+        required: true
+        default: 'material'
+      xex_asset:
+        description: 'Nombre del asset del XEX dentro de la release'
+        required: true
+        default: 'default.xex'
+
+permissions:
+  contents: read
+
+jobs:
+  engine-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Codigo del launcher/bridge (rama autorizada)
+        uses: actions/checkout@v4
+        with:
+          repository: whiteh-hash/GT4-Liberty-City
+          ref: gta4-android-arm64
+          path: repo
+
+      - name: JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Herramientas base
+        run: sudo apt-get update && sudo apt-get install -y ninja-build glslang-tools && pip3 install --quiet xxhash
+
+      - name: NDK 27.2.12479018
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/ndk.zip" https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+          NDK="$RUNNER_TEMP/android-ndk-r27c"
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+
+      - name: DXC oficial (backend SPIR-V) — el dxc-linux de renderbag segfaulta
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/dxc.tar.gz" \
+            https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz
+          mkdir -p "$RUNNER_TEMP/dxc" && tar xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
+          echo "DXC_ROOT=$RUNNER_TEMP/dxc" >> "$GITHUB_ENV"
+
+      - name: Motor LibertyDroid (commit clavado) + dependencias
+        run: |
+          git clone -q https://github.com/Jauidev/LibertyDroid "$RUNNER_TEMP/LibertyDroid"
+          git -C "$RUNNER_TEMP/LibertyDroid" checkout -q c069598
+          bash repo/scripts/engine/fetch_deps_linux.sh "$RUNNER_TEMP/LibertyDroid"
+
+      - name: LibertyRecompLib del upstream (aes_key.bin + font_atlases + shaders)
+        run: |
+          git clone -q --depth 1 https://github.com/vaduur/LibertyRecompAndroid "$RUNNER_TEMP/lra"
+          cp -r "$RUNNER_TEMP/lra/LibertyRecompLib" "$RUNNER_TEMP/LibertyDroid/third_party/rexglue/LibertyRecompLib"
+          sha256sum "$RUNNER_TEMP/LibertyDroid/third_party/rexglue/LibertyRecompLib/aes_key.bin"
+
+      - name: Overlay de completado rex/ppc (el repo público del motor omite ese dir)
+        run: bash repo/scripts/engine/install_overlays.sh "$RUNNER_TEMP/LibertyDroid"
+
+      - name: XEX base desde la release privada de este repo
+        run: |
+          gh release download "${{ inputs.release_tag }}" \
+            --repo "$GITHUB_REPOSITORY" --pattern "${{ inputs.xex_asset }}" \
+            --output "$RUNNER_TEMP/default.xex"
+          test -s "$RUNNER_TEMP/default.xex"
+
+      - name: Validacion del XEX (pines del motor; aborta si NO es el retail USA 1.00)
+        run: |
+          python3 repo/scripts/engine/xex_inspect.py "$RUNNER_TEMP/default.xex" --json | tee "$RUNNER_TEMP/xex_verdict.json"
+          python3 -c "
+          import json, os, sys
+          v = json.load(open(os.environ['RUNNER_TEMP'] + '/xex_verdict.json'))
+          verdict = v['verdict']
+          print('verdict =', verdict['status'], '| digest ok =', verdict.get('ok'))
+          sys.exit(0 if verdict['status'] == 'supported' else 1)
+          "
+
+      - name: Codegen ppc_iv desde el XEX (222 archivos, ~56k funciones)
+        run: |
+          bash repo/scripts/engine/build_codegen_linux.sh "$RUNNER_TEMP/default.xex" "$RUNNER_TEMP/codegen"
+          cp -r "$RUNNER_TEMP/codegen/ppc_iv" "$RUNNER_TEMP/LibertyDroid/ppc_iv"
+
+      - name: Build ARM64 del motor (target gta4app -> libgta4.so)
+        run: |
+          CMAKE_BIN=cmake bash repo/scripts/engine/build-engine-linux.sh \
+            "$RUNNER_TEMP/LibertyDroid" "$NDK" "$ANDROID_HOME" 4
+
+      - name: Turnip a6xx para Adreno 650 (la v26.0.0-R8 upstream es solo a7xx)
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/turnip.zip" \
+            https://github.com/K11MCH1/AdrenoToolsDrivers/releases/download/v24.1.0_R18/Turnip-24.1.0.adpkg_R18.a6xx.zip
+          unzip -o "$RUNNER_TEMP/turnip.zip" -d "$RUNNER_TEMP/turnip"
+
+      - name: Stage de libs en jniLibs (libgta4iv.so + hooks + Turnip)
+        run: |
+          mkdir -p repo/app/src/main/jniLibs/arm64-v8a
+          NDKSTRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+            bash repo/scripts/engine/stage_libs_ci.sh \
+            "$RUNNER_TEMP/LibertyDroid/build/arm64-iv" \
+            repo/app/src/main/jniLibs/arm64-v8a \
+            "$RUNNER_TEMP/turnip/$(ls "$RUNNER_TEMP/turnip" | grep '\.so$' | head -1)"
+
+      - name: APK del launcher (debug, firmado con keystore generado)
+        run: |
+          cd repo
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Verificacion de la puerta de certificacion
+        run: |
+          APK=repo/app/build/outputs/apk/debug/app-debug.apk
+          SO=app/src/main/jniLibs/arm64-v8a/libgta4iv.so
+          test -f "$APK" && test -f "$SO"
+          file "$SO" | tee "$RUNNER_TEMP/verify.log"
+          file "$APK" | tee -a "$RUNNER_TEMP/verify.log"
+          nm -D "$SO" | grep -c "Java_com_gta4port_MainActivity_native" | tee -a "$RUNNER_TEMP/verify.log"
+          unzip -l "$APK" | grep "lib/arm64-v8a" | tee -a "$RUNNER_TEMP/verify.log"
+          cat "$RUNNER_TEMP/verify.log"
+
+      - name: Artefactos (7 dias; solo los descarga el propietario)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gta4-android-build
+          retention-days: 7
+          path: |
+            repo/app/build/outputs/apk/debug/app-debug.apk
+            repo/app/src/main/jniLibs/arm64-v8a/libgta4iv.so
+            repo/app/src/main/jniLibs/arm64-v8a/libvulkan_turnip.so
+
+      - name: Limpieza (el material del juego no sobrevive al job)
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/LibertyDroid" "$RUNNER_TEMP/default.xex" "$RUNNER_TEMP/codegen"

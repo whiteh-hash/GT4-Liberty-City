@@ -19,7 +19,8 @@ set -euo pipefail
 
 XEX_PATH=$(readlink -f "${1:?uso: build_codegen_linux.sh <default.xex> [dir_salida]}")
 OUT_BASE=$(readlink -f "${2:-$(pwd)/codegen-run}")
-LIBERTYDROID=$(readlink -f "$(dirname "$0")/../../thirdparty/LibertyDroid" 2>/dev/null || true)
+# En CI el árbol del motor vive fuera del repo: LIBERTYDROID_DIR lo apunta.
+LIBERTYDROID=$(readlink -f "${LIBERTYDROID_DIR:-$(dirname "$0")/../../thirdparty/LibertyDroid}")
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/gta4_codegen_XXXX")
 mkdir -p "$OUT_BASE"
 

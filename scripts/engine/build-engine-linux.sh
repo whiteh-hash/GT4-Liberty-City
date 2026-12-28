@@ -21,14 +21,17 @@ SDK="${3:?ruta Android SDK}"
 JOBS="${4:-2}"
 PY="${PY:-python3}"
 
-CM="$SDK/cmake/3.31.6/bin"
+CM="${CMAKE_BIN:-$SDK/cmake/3.31.6/bin}"   # CMAKE_BIN=cmake si el cmake del sistema es >= 3.20
+if [ -d "$CM" ]; then CMAKE="$CM/cmake"; NINJABIN="${NINJA_BIN:-$CM/ninja}"; else CMAKE="$CM"; NINJABIN="${NINJA_BIN:-ninja}"; fi
 BUILD="$ENG/build/arm64-iv"
 
 # gen_iv_sources.py se ejecuta por CMake vía "py -3"; py apunta a python3 en Linux.
-export PATH="$(dirname "$0")/pybin:$PATH"
-mkdir -p "$(dirname "$0")/pybin"
-printf '#!/bin/sh\n[ "$1" = "-3" ] && shift\nexec %s "$@"\n' "$PY" > "$(dirname "$0")/pybin/py"
-chmod +x "$(dirname "$0")/pybin/py"
+# El wrapper va a $TMPDIR (nunca dentro del árbol del repo, para no ensuciar el checkout).
+PYBIN="${TMPDIR:-/tmp}/gta4pybin"
+export PATH="$PYBIN:$PATH"
+mkdir -p "$PYBIN"
+printf '#!/bin/sh\n[ "$1" = "-3" ] && shift\nexec %s "$@"\n' "$PY" > "$PYBIN/py"
+chmod +x "$PYBIN/py"
 
 # Stubs: el repo ya trae runtime/kernel/stubs_generated.cpp generado por el autor
 # (el upstream no publica analysis/runtime-imports.txt, que tools/gen_stubs.py requiere).
@@ -53,11 +56,16 @@ DXC_ROOT="${DXC_ROOT:?ruta del build oficial de DXC (bin/dxc + lib)}"
   --spirv-val "$NDK/shader-tools/linux-x86_64/spirv-val"
 
 # 3) Configure + build (target gta4app = libgta4.so; API 29 por ELF TLS).
-"$CM/cmake" -S "$ENG" -B "$BUILD" -G Ninja -DCMAKE_MAKE_PROGRAM="$CM/ninja" \
+# simde se pasa GLOBAL: los targets rex de rexglue.cmake no lo llevan en sus includes
+# y el contexto PPC (XenonUtils) lo necesita en todas las unidades que lo tocan.
+SIMDE="$ENG/third_party/XenonRecomp/thirdparty/simde"
+"$CMAKE" -S "$ENG" -B "$BUILD" -G Ninja \
+  -DCMAKE_MAKE_PROGRAM="$NINJABIN" \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
-  -DCMAKE_BUILD_TYPE=Release -DGTA4_SNAPDRAGON=OFF -DGTA4_IV=ON
-"$CM/cmake" --build "$BUILD" -j "$JOBS" --target gta4app
+  -DCMAKE_BUILD_TYPE=Release -DGTA4_SNAPDRAGON=OFF -DGTA4_IV=ON \
+  -DCMAKE_CXX_FLAGS="-I$SIMDE"
+"$CMAKE" --build "$BUILD" -j "$JOBS" --target gta4app
 
 # 4) Artefacto: libgta4.so -> strip -> libgta4iv.so (mismo nombre que dlopen del bridge).
 STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
