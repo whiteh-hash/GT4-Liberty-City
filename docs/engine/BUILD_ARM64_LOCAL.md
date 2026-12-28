@@ -37,6 +37,21 @@ Stubs: el upstream no publica `analysis/runtime-imports.txt` (input de `gen_stub
 `runtime/kernel/stubs_generated.cpp` ya viene commiteado por el autor — se usa tal cual; el
 link del `gta4app` verifica que ninguna referencia `__imp__` quede sin definir.
 
+### 1.1. Depuración CI hasta el verde (28-dic-2026, tres runs)
+
+| Run (gt4-build-private) | Resultado | Causa / Fix (commit) |
+|---|---|---|
+| 52193943250 | Fallo en Codegen ppc_iv | `switch_table_file_path` concatenaba `directoryPath` con ruta absoluta del TOML → fix `06d0e7f` (ruta relativa) |
+| 52200679534 | Fallo en Build ARM64 (arranque del paso) | `build-xenia-shaders.py:19`: el default de `os.environ.get("ANDROID_NDK", os.path.join(os.environ["LOCALAPPDATA"],…))` se evalúa SIEMPRE (KeyError en Linux aunque ANDROID_NDK esté definida) + `GLSLANG_VALIDATOR` sin valor por defecto → fix `c199900` |
+| 52205012316 | **ÉXITO** — artefacto `gta4-android-build` certificado (APK 133.7 MB + libgta4iv.so 115 MB + Turnip a6xx) | antes de este run se arregló también `rex/hook.h:135/169` (`is_precise_v` sin declarar) con fix `34e4f41` |
+
+Detalle del fix `34e4f41`: las unidades de `iv_src` que incluyen `<rex/hook.h>` sin incluir
+antes `runtime/kernel/function.h` no ven `is_precise_v` (el runtime la define GLOBAL en
+`runtime/kernel/function.h:17-18`). La plantilla se define ahora en el overlay
+`scripts/engine/overlays/rex_ppc/function.h` dentro de `namespace rex::ppc` (mismo ámbito que
+`ImportFunction`; la búsqueda no calificada la encuentra y no choca con la global). Validación
+local antes de gastar el ciclo de CI: target `rex_gta4hooks` completo, 19/19 unidades OK.
+
 ## 2. APK del launcher (C-8)
 
 - Proyecto: este repo (`app/` + `bridge/`), Gradle 9.3.1 + AGP 9.1.1 + Kotlin 2.4.21,
@@ -54,11 +69,11 @@ link del `gta4app` verifica que ninguna referencia `__imp__` quede sin definir.
 
 ## 3. Puerta de certificación de `libgta4iv.so` (§7 del pipeline, evidencia aquí)
 
-1. ELF: `file libgta4iv.so` → «ELF 64-bit LSB shared object, ARM aarch64».
+1. ELF: `file libgta4iv.so` → «ELF 64-bit LSB shared object, ARM aarch64» — **VERIFICADO (run 52205012316: NDK r27c, Android 29, 115 MB)**.
 2. Símbolos: `nm -D libgta4iv.so | grep Java_com_gta4port_MainActivity_native` → los 7
    símbolos que el bridge exige (máscara 0x7F: start/status/frame_counter/set_surface/
-   set_pad/set_focus/set_background).
-3. APK: `unzip -l app-debug.apk` → las 7 .so en `lib/arm64-v8a/`.
+   set_pad/set_focus/set_background) — **VERIFICADO: 15 símbolos `MainActivity` presentes, los 7 exigidos incluidos**.
+3. APK: `unzip -l app-debug.apk` → las 7 .so en `lib/arm64-v8a/` — **VERIFICADO: libgta4iv.so 101 MB + libgta4bridge.so + 4 hooks adrenotools + libvulkan_turnip.so (8.4 MB); firma debug verificada con apksigner (CN=Android Debug)**.
 4. Handshake en dispositivo (`symbols_found_mask == 0x7F`, `game_lib_loaded == 1`): **pendiente** — requiere el S20 FE.
 5. Arranque real del juego: **pendiente** — requiere TU8 (§TU8) + staging completo.
 
@@ -125,9 +140,9 @@ alternativa en dos pasos con el APK debuggable: `adb push` a `/sdcard/Download/`
 | Carpeta extraída del disco | Disponible (en el teléfono) | 6 elementos registrados 28-dic |
 | Clave AES RPF | Disponible y comprobado (integrada) | `aes_key.bin` 32 bytes upstream, pasa `-DGTA4_RPF_AES_KEY_SOURCE` vía CMake del motor |
 | Codegen `ppc_iv/` | Disponible y comprobado | C-5: 222 archivos/170 MB/0 avisos, hand edits 3/3 |
-| `libgta4iv.so` | **Puede generarse — generado y verificado** (ELF ARM64 + 7 símbolos JNIEXPORT) | §3 de este documento |
+| `libgta4iv.so` | **Generado en CI (run 52205012316) y verificado** — ELF ARM64 NDK r27c, 115 MB, símbolos JNI completos | §3 de este documento |
 | `libgta4bridge.so` | Disponible y comprobado | en el APK; 82/82 tests de contrato host |
-| APK launcher | Disponible y comprobado | `assembleDebug` firmado, libs empaquetadas |
+| APK launcher | **Generado en CI (run 52205012316) con el motor dentro** — 133.7 MB, firma debug verificada, 7 .so en lib/arm64-v8a | §3 de este documento |
 | Importación | Puede comprobarse automáticamente | verificador v3 + comandos §5 |
 | TU8 `default.xexp` | **No disponible en mis archivos — requiere una acción mía** | §TU8: vías + cadena de verificación |
 | Staging en dispositivo | Requiere una acción mía (TU8 + S20 FE) | `gta4_installer.cpp:958` |
