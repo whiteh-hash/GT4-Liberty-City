@@ -10,6 +10,7 @@
     <string name="menu_settings">Configuración</string>
     <string name="menu_performance">Rendimiento</string>
     <string name="menu_controls">Controles</string>
+    <string name="menu_diagnostics">Diagnóstico</string>
     <string name="menu_about">Acerca del Port</string>
     <string name="menu_data_manager">Administrar Datos</string>
     <string name="menu_exit">Salir</string>

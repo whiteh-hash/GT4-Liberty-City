@@ -36,6 +36,7 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.ContinueGameScreen
 import com.example.ui.screens.ControlsScreen
 import com.example.ui.screens.DataManagerScreen
+import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.NewGameScreen
 import com.example.ui.screens.PerformanceScreen
@@ -255,6 +256,11 @@ private fun LibertyLauncherApp(
                 )
 
                 AppScreen.ABOUT -> AboutScreen(
+                    onBack = viewModel::navigateBack,
+                )
+
+                AppScreen.DIAGNOSTICS -> DiagnosticsScreen(
+                    viewModel = viewModel,
                     onBack = viewModel::navigateBack,
                 )
 

@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.engine.DeviceCapabilities
 import com.example.data.engine.DeviceInfo
+import com.example.data.engine.EngineLogCapture
 import com.example.data.engine.GameContentValidator
 import com.example.data.engine.MotorSaveRepository
 import com.example.data.engine.RealTelemetryMonitor
@@ -104,6 +105,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val engine = Gta4Engine(JniEngineNative())
     val sessionController = GameSessionController(engine)
 
+    /**
+     * Captura del log del motor (tag logcat "gta4") durante la sesión. Se inicia
+     * ANTES de cada arranque (la init de GPU —gpu:/vk-driver:— ocurre dentro de
+     * start) y se detiene con volcado automático cuando la sesión termina o
+     * falla: es la evidencia del diagnóstico de pantalla negra sin adb.
+     */
+    val engineLogCapture = EngineLogCapture()
+
     /** Gate REAL de arranque: solo cierto cuando la .so del motor fue dlopen'd. */
     val gameBootReady: StateFlow<Boolean> = sessionController.state
         .map { it is GameSessionState.Ready && it.bootable }
@@ -119,6 +128,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sessionController.auditSink = { event -> appendAudit("MOTOR", event.message, event.isError) }
         viewModelScope.launch(Dispatchers.IO) {
             sessionController.prepare()
+        }
+        // Detención + volcado automático del log capturado al terminar/fallar la
+        // sesión (el archivo queda en files/diagnostico/, accesible con adb o desde
+        // el propio launcher si el usuario lo comparte).
+        viewModelScope.launch(Dispatchers.IO) {
+            sessionController.state.collect { state ->
+                if ((state is GameSessionState.Terminated || state is GameSessionState.Failed) &&
+                    engineLogCapture.isRunning
+                ) {
+                    engineLogCapture.stop()
+                    val dumped = dumpDiagnosticLog()
+                    appendAudit(
+                        "DIAGNÓSTICO",
+                        dumped?.let { "Log del motor guardado en ${it.absolutePath} (${engineLogCapture.lineCount} líneas)." }
+                            ?: "El log del motor no pudo guardarse en archivo; sigue disponible en la pantalla Diagnóstico.",
+                        isError = dumped == null,
+                    )
+                }
+            }
         }
         loadInitialState()
     }
@@ -551,6 +579,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(saveSlots = saves, selectedSaveId = slot.id)
                 }
+                engineLogCapture.start()
                 sessionController.launch(gameDir, File(context.filesDir, "save_gta4").apply { mkdirs() }, _uiState.value.savedConfig)
                 when (val after = sessionController.state.value) {
                     is GameSessionState.Active ->
@@ -639,6 +668,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             // GTA4_SAVE_DIR del launcher (padre = directorio de switches calientes)
             // y GTA4_GAME_DIR con los materiales del juego (C-5 los puebla).
             val saveDir = File(context.filesDir, "save_gta4").apply { mkdirs() }
+            engineLogCapture.start()
             sessionController.launch(gameDir, saveDir, _uiState.value.savedConfig)
             when (val after = sessionController.state.value) {
                 is GameSessionState.Active ->
@@ -764,6 +794,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun appendAudit(category: String, message: String, isError: Boolean = false) {
         val entry = AuditEvent(System.currentTimeMillis(), category, message, isError)
         _uiState.update { it.copy(auditLog = (listOf(entry) + it.auditLog).take(30)) }
+    }
+
+    /** Snapshot del log del motor para la pantalla de diagnóstico. */
+    fun engineLogSnapshot(): List<String> = engineLogCapture.snapshot()
+
+    /**
+     * Vuelca el log capturado a files/diagnostico/gta4_diagnostico_<marca> .txt
+     * con una cabecera de contexto real (dispositivo, config Vulkan, estado de
+     * sesión). Devuelve el archivo o null si la escritura falló.
+     */
+    fun saveDiagnosticLog(onSaved: (String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = dumpDiagnosticLog()
+            onSaved(file?.absolutePath)
+        }
+    }
+
+    private fun dumpDiagnosticLog(): File? {
+        val dir = File(context.filesDir, "diagnostico")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val header = buildList {
+            add("GTA IV Android — log de diagnóstico del motor")
+            add("Generado: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            add("Dispositivo: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} — Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+            add("SOC: ${if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else "—"}")
+            add("Vulkan seleccionado en Ajustes: ${_uiState.value.savedConfig.vulkanBackend.label}")
+            add("Sesión: ${sessionController.state.value.javaClass.simpleName}")
+            add("Líneas capturadas: ${engineLogCapture.lineCount}")
+        }
+        return engineLogCapture.dumpTo(File(dir, "gta4_diagnostico_$stamp.txt"), header)
+            .onFailure { appendAudit("DIAGNÓSTICO", "No se pudo guardar el log: ${it.message ?: "sin detalle"}", isError = true) }
+            .getOrNull()
     }
 
     private fun calculateDirSize(dir: File?): Long {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -79,6 +80,7 @@ private val mainMenuEntries = listOf(
     MenuEntry(MainMenuItem.SETTINGS, R.string.menu_settings, Icons.Filled.Settings, "menu_settings"),
     MenuEntry(MainMenuItem.PERFORMANCE, R.string.menu_performance, Icons.Filled.BarChart, "menu_performance"),
     MenuEntry(MainMenuItem.CONTROLS, R.string.menu_controls, Icons.Filled.SportsEsports, "menu_controls"),
+    MenuEntry(MainMenuItem.DIAGNOSTICS, R.string.menu_diagnostics, Icons.Filled.BugReport, "menu_diagnostics"),
     MenuEntry(MainMenuItem.ABOUT, R.string.menu_about, Icons.Filled.Info, "menu_about"),
     MenuEntry(MainMenuItem.DATA_MANAGER, R.string.menu_data_manager, Icons.Filled.Storage, "menu_data_manager"),
     MenuEntry(MainMenuItem.EXIT, R.string.menu_exit, Icons.AutoMirrored.Filled.ExitToApp, "menu_exit"),
