@@ -141,8 +141,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     val dumped = dumpDiagnosticLog()
                     appendAudit(
                         "DIAGNÓSTICO",
-                        dumped?.let { "Log del motor guardado en ${it.absolutePath} (${engineLogCapture.lineCount} líneas)." }
-                            ?: "El log del motor no pudo guardarse en archivo; sigue disponible en la pantalla Diagnóstico.",
+                        if (dumped != null) {
+                            "Log del motor capturado (${engineLogCapture.lineCount} líneas). " +
+                                "Usa 'Copiar todo el log' en la pantalla Diagnóstico para enviarlo."
+                        } else {
+                            "Log del motor capturado (${engineLogCapture.lineCount} líneas), " +
+                                "sin volcado interno. Usa 'Copiar todo el log' en Diagnóstico."
+                        },
                         isError = dumped == null,
                     )
                 }
@@ -802,15 +807,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /**
      * Vuelca el log capturado a files/diagnostico/gta4_diagnostico_<marca> .txt
      * con una cabecera de contexto real (dispositivo, config Vulkan, estado de
-     * sesión). Devuelve el archivo o null si la escritura falló.
+     * sesión). Respaldo interno en caso de que el proceso muera antes de que el
+     * usuario copie el log; la entrega al usuario es por portapapeles.
+     * Devuelve el archivo o null si la escritura falló.
      */
-    fun saveDiagnosticLog(onSaved: (String?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val file = dumpDiagnosticLog()
-            onSaved(file?.absolutePath)
-        }
-    }
-
     private fun dumpDiagnosticLog(): File? {
         val dir = File(context.filesDir, "diagnostico")
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)

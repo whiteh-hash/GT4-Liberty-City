@@ -62,10 +62,12 @@ fun DiagnosticsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as? android.content.ClipboardManager
     val sessionState by viewModel.sessionController.state.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var refreshKey by remember { mutableIntStateOf(0) }
-    var savedPath by remember { mutableStateOf<String?>(null) }
+    var copiedLines by remember { mutableStateOf<Int?>(null) }
     BackHandler(onBack = onBack)
 
     // Refresco de 1 s del snapshot mientras la pantalla está abierta.
@@ -92,7 +94,8 @@ fun DiagnosticsScreen(
         Text(
             text = "Evidencia real del motor (sin adb). Si el juego se quedó en negro, " +
                 "las líneas \"gpu:\" y \"vk-driver:\" dicen qué driver se eligió y qué " +
-                "rechazó el renderizador. Envíame el archivo guardado o una captura.",
+                "rechazó el renderizador. Usa COPIAR TODO EL LOG y pega aquí la conversación " +
+                "— no hace falta guardar nada en el teléfono.",
             color = Color(0xFF9AA3AE),
             fontSize = 12.sp,
         )
@@ -166,12 +169,29 @@ fun DiagnosticsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = {
-                    viewModel.saveDiagnosticLog { path -> savedPath = path }
+                    // COPIA COMPLETA al portapapeles: sin almacenamiento, sin
+                    // compartir. Se copia de la captura completa (no solo las
+                    // 250 visibles), tope 3000 líneas más recientes con nota
+                    // de recorte si excedió el tope del portapapeles.
+                    val all = viewModel.engineLogSnapshot()
+                    val body = if (all.size > 3000) {
+                        listOf("[recorte: ${all.size - 3000} líneas antiguas fuera del portapapeles]") +
+                            all.takeLast(3000)
+                    } else {
+                        all
+                    }
+                    val text = (if (body.isEmpty()) {
+                        listOf("(captura vacía: arranca el juego y vuelve a Diagnóstico)")
+                    } else {
+                        body
+                    }).joinToString("\n")
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("gta4_log", text))
+                    copiedLines = if (body.isEmpty()) 0 else all.size
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = LibertyAmber, contentColor = LibertyObsidian),
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Guardar log", fontWeight = FontWeight.Bold)
+                Text("Copiar todo el log", fontWeight = FontWeight.Bold)
             }
             Button(
                 onClick = onBack,
@@ -181,10 +201,11 @@ fun DiagnosticsScreen(
                 Text("Volver")
             }
         }
-        savedPath?.let { path ->
+        copiedLines?.let { n ->
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Guardado en: $path",
+                text = if (n == 0) "No había líneas todavía: arranca el juego y vuelve."
+                else "Copiadas $n líneas al portapapeles — pégalas en la conversación.",
                 color = LibertyAmber,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,

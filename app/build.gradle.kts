@@ -24,8 +24,9 @@ android {
     }
   }
 
-  // Same major toolchain the engine builds with (android/ builds with NDK 27.2).
-  ndkVersion = "27.2.12479018"
+  // Preserve signing configuration and keystore conventions until a distribution
+  // identity and replacement signing key are explicitly established.
+  signingConfigs {
 
   // Bridge ABI v1 (bridge/CMakeLists.txt): compiles without the engine .so, which
   // is resolved at runtime with dlopen, so CI can build and test without the ISO.
@@ -34,6 +35,19 @@ android {
   externalNativeBuild {
     cmake {
       path = file("$rootDir/bridge/CMakeLists.txt")
+    }
+  }
+
+  // CRÍTICO para el motor (vk_driver.cpp:147-151): libgta4iv.so localiza su
+  // propio directorio con dladdr() y busca libvulkan_turnip.so + los hooks de
+  // adrenotools con access() EN DISCO. Con el empaquetado moderno
+  // (extractNativeLibs=false) las .so viven solo dentro del APK y access()
+  // falla: el motor caía al driver del teléfono y el renderizador no arrancaba
+  // ("native renderer failed to start, fake GPU only" → pantalla negra).
+  // useLegacyPackaging=true extrae todas las .so a nativeLibraryDir.
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
     }
   }
 
