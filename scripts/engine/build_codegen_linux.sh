@@ -50,6 +50,10 @@ EOF
 # file_path/out_directory_path deben ser relativos al directorio del TOML:
 XEX_REL=$(python3 -c "import os; print(os.path.relpath('$XEX_PATH', '$OUT_BASE'))")
 sed -i "s|^file_path = .*|file_path = \"$XEX_REL\"|" "$OUT_BASE/gta4iv_local.toml"
+# switch_table_file_path TAMBIÉN: recompiler_config.cpp:74 lo abre como
+# directoryPath + switchTableFilePath (concatenación de strings).
+SW_REL=$(python3 -c "import os; print(os.path.relpath('$LIBERTYDROID/config/gta4iv_switch_tables.toml', '$OUT_BASE'))")
+sed -i "s|^switch_table_file_path = .*|switch_table_file_path = \"$SW_REL\"|" "$OUT_BASE/gta4iv_local.toml"
 
 echo "== 5. Codegen (XEX base, sin TU) =="
 "$XENONRECOMP" "$OUT_BASE/gta4iv_local.toml" "$WORK/XenonRecomp/XenonUtils/ppc_context.h" \
