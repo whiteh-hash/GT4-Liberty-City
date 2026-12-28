@@ -236,8 +236,15 @@ def parse_xex(data: bytes) -> dict:
                 "compression_type": struct.unpack_from(">H", data, value + 0x06)[0],
             }
     if exec_info is None:
-        out["error"] = "The XEX2 image is missing its execution-information header."
-        return out
+        # Una imagen PATCH legítima (XEXP: MODULE_PATCH|PATCH_DELTA + descriptor delta)
+        # no lleva execution-information: eso lo exige el propio motor, que la parsea
+        # por la vía del delta descriptor (ValidatePatch usa delta_target_version etc.).
+        patch_bits = XEX_MODULE_MODULE_PATCH | XEX_MODULE_PATCH_DELTA
+        if delta is not None and (module_flags & patch_bits) == patch_bits:
+            out["is_patch"] = True
+        else:
+            out["error"] = "The XEX2 image is missing its execution-information header."
+            return out
     out["execution_info"] = exec_info
     out["delta_patch"] = delta
     out["file_format"] = fmt_info
