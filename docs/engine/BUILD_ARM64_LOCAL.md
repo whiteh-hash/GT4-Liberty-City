@@ -75,11 +75,15 @@ local antes de gastar el ciclo de CI: target `rex_gta4hooks` completo, 19/19 uni
    set_pad/set_focus/set_background) — **VERIFICADO: 15 símbolos `MainActivity` presentes, los 7 exigidos incluidos**.
 3. APK: `unzip -l app-debug.apk` → las 7 .so en `lib/arm64-v8a/` — **VERIFICADO: libgta4iv.so 101 MB + libgta4bridge.so + 4 hooks adrenotools + libvulkan_turnip.so (8.4 MB); firma debug verificada con apksigner (CN=Android Debug)**.
 4. Handshake en dispositivo (`symbols_found_mask == 0x7F`, `game_lib_loaded == 1`): **pendiente** — requiere el S20 FE.
-5. Arranque real del juego: **pendiente** — requiere TU8 (§TU8) + staging completo.
+5. Arranque real del juego: **pendiente** — requiere el S20 FE (TU8 ya obtenido y validado: §4) + staging completo.
 
 ## 4. TU8: dependencia concreta, no simulada
 
-**Estado: NO DISPONIBLE.** El instalador del motor lo exige para completar el staging
+**Estado: OBTENIDO Y VALIDADO (28-dic-2026).** El propietario aportó `default.xexp`
+(2.582.528 bytes, commit `a9a0a00` en el repo privado de build); la réplica de
+`ValidatePatch` lo valida **5/5** contra el `default.xex` del usuario: SHA-256 del archivo
+completo `480aee5e…48fd3` (= pin del motor), target `0.0.8.5`, source `0.0.0.5`, digest de
+la firma RSA del base. El instalador del motor lo exige para completar el staging
 (`gta4_installer.cpp:958`): XEX base 1.00 **+ TU v8** (`default.xexp` crudo hermano del base,
 o paquete STFS que lo contenga, Title ID `545407F2`). Sin él: el launcher instala/arranca el
 motor, el staging aborta con el mensaje del propio motor («The supported retail 1.00 source
@@ -144,6 +148,6 @@ alternativa en dos pasos con el APK debuggable: `adb push` a `/sdcard/Download/`
 | `libgta4bridge.so` | Disponible y comprobado | en el APK; 82/82 tests de contrato host |
 | APK launcher | **Generado en CI (run 52205012316) con el motor dentro** — 133.7 MB, firma debug verificada, 7 .so en lib/arm64-v8a | §3 de este documento |
 | Importación | Puede comprobarse automáticamente | verificador v3 + comandos §5 |
-| TU8 `default.xexp` | **No disponible en mis archivos — requiere una acción mía** | §TU8: vías + cadena de verificación |
+| TU8 `default.xexp` | **Obtenido por el propietario y VALIDADO 5/5** — 2.582.528 bytes, SHA-256 = pin `480aee5e…`; réplica `ValidatePatch` en verde | §4 |
 | Staging en dispositivo | Requiere una acción mía (TU8 + S20 FE) | `gta4_installer.cpp:958` |
 | Arranque real 60 FPS | Pendiente de validación (hardware) | ENG-01..05 |
