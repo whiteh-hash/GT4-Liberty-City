@@ -24,9 +24,8 @@ android {
     }
   }
 
-  // Preserve signing configuration and keystore conventions until a distribution
-  // identity and replacement signing key are explicitly established.
-  signingConfigs {
+  // Same major toolchain the engine builds with (android/ builds with NDK 27.2).
+  ndkVersion = "27.2.12479018"
 
   // Bridge ABI v1 (bridge/CMakeLists.txt): compiles without the engine .so, which
   // is resolved at runtime with dlopen, so CI can build and test without the ISO.
